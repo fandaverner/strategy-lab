@@ -108,9 +108,10 @@ def _download_vision(symbol: str, interval: str, market: str, start_ms: int, end
         monthly = None
         if (y, m) != (end.year, end.month):
             monthly = _get_zip_rows(f"{base}/monthly/klines/{sym}/{interval}/{sym}-{interval}-{y}-{m:02d}.zip")
+        recent = (end.year * 12 + end.month) - (y * 12 + m) <= 1
         if monthly is not None:
             rows.extend(monthly)
-        else:  # aktuální měsíc (nebo měsíční soubor ještě není) -> denní soubory
+        elif recent:  # aktuální / minulý měsíc (měsíční soubor ještě není) -> denní soubory
             d = datetime(y, m, 1, tzinfo=timezone.utc)
             while d.month == m and d < end:
                 if d + timedelta(days=1) > start:
@@ -136,26 +137,44 @@ def update_data(symbol: str = "BTCUSDT", interval: str = "4h", market: str = "fu
     path = cache_path(symbol, interval, market)
     now = datetime.now(timezone.utc)
     end_ms = int(now.timestamp() * 1000)
-    old = None
-    if path.exists():
-        old = load_csv(path)
-        start_ms = int(old["time"].iloc[-1].timestamp() * 1000) + INTERVAL_MS[interval]
-    else:
-        start_ms = int((now - timedelta(days=365.25 * years)).timestamp() * 1000)
+    want_ms = int((now - timedelta(days=365.25 * years)).timestamp() * 1000)
     used = source
-    if source == "vision":
-        new = _download_vision(symbol, interval, market, start_ms, end_ms)
-    else:
+
+    def fetch(a: int, b: int) -> pd.DataFrame:
+        nonlocal used
+        if source == "vision":
+            return _download_vision(symbol, interval, market, a, b)
         try:
-            new = _download(symbol, interval, market, start_ms, end_ms)
+            out = _download(symbol, interval, market, a, b)
             used = "api"
+            return out
         except (urllib.error.URLError, OSError) as e:
             if source == "api":
                 raise
             print(f"  API Binance nedostupné ({e}); přepínám na data.binance.vision", flush=True)
-            new = _download_vision(symbol, interval, market, start_ms, end_ms)
             used = "vision"
-    df = pd.concat([old, new]) if old is not None else new
+            return _download_vision(symbol, interval, market, a, b)
+
+    old = load_csv(path) if path.exists() else None
+    parts = [old] if old is not None else []
+    new_n = 0
+    if old is None:
+        new = fetch(want_ms, end_ms)
+        parts, new_n = [new], len(new)
+    else:
+        first_ms = int(old["time"].iloc[0].timestamp() * 1000)
+        meta = _meta_get(path)
+        checked = meta.get("checked_from", first_ms)
+        if want_ms < checked - INTERVAL_MS[interval]:  # dotáhnout starší historii (jen jednou)
+            back = fetch(want_ms, first_ms)
+            parts.insert(0, back)
+            new_n += len(back)
+            _meta_set(path, {"checked_from": want_ms})
+        start_ms = int(old["time"].iloc[-1].timestamp() * 1000) + INTERVAL_MS[interval]
+        fwd = fetch(start_ms, end_ms)
+        parts.append(fwd)
+        new_n += len(fwd)
+    df = pd.concat([p for p in parts if p is not None and len(p)])
     df = df.drop_duplicates("time").sort_values("time")
     # poslední svíčka může být ještě neuzavřená -> zahodit
     if len(df) and df["time"].iloc[-1] + pd.Timedelta(milliseconds=INTERVAL_MS[interval]) > now:
@@ -164,7 +183,16 @@ def update_data(symbol: str = "BTCUSDT", interval: str = "4h", market: str = "fu
     return {"path": str(path), "bars": len(df),
             "from": str(df["time"].iloc[0]) if len(df) else None,
             "to": str(df["time"].iloc[-1]) if len(df) else None,
-            "new_bars": len(new), "source": used}
+            "new_bars": new_n, "source": used}
+
+
+def _meta_get(path: Path) -> dict:
+    m = path.with_suffix(".meta.json")
+    return json.loads(m.read_text()) if m.exists() else {}
+
+
+def _meta_set(path: Path, d: dict) -> None:
+    path.with_suffix(".meta.json").write_text(json.dumps({**_meta_get(path), **d}))
 
 
 def load_csv(path: str | Path) -> pd.DataFrame:
@@ -276,18 +304,32 @@ def update_funding(symbol: str = "BTCUSDT", years: float = 5.0, source: str = "a
     now = datetime.now(timezone.utc)
     end_ms = int(now.timestamp() * 1000)
     old = pd.read_csv(path) if path.exists() else None
-    start_ms = (int(old["time"].iloc[-1]) + 1) if old is not None and len(old) else \
-        int((now - timedelta(days=365.25 * years)).timestamp() * 1000)
+    want_ms = int((now - timedelta(days=365.25 * years)).timestamp() * 1000)
     used = source
-    if source == "vision":
-        rows = _funding_vision(symbol, start_ms, end_ms)
-    else:
+
+    def fetch(a: int, b: int) -> list:
+        nonlocal used
+        if source == "vision":
+            return _funding_vision(symbol, a, b)
         try:
-            rows, used = _funding_api(symbol, start_ms, end_ms), "api"
+            out = _funding_api(symbol, a, b)
+            used = "api"
+            return out
         except (urllib.error.URLError, OSError):
             if source == "api":
                 raise
-            rows, used = _funding_vision(symbol, start_ms, end_ms), "vision"
+            used = "vision"
+            return _funding_vision(symbol, a, b)
+
+    if old is None or not len(old):
+        rows = fetch(want_ms, end_ms)
+    else:
+        rows = []
+        first_ms = int(old["time"].iloc[0])
+        if want_ms < _meta_get(path).get("checked_from", first_ms) - 8 * 3_600_000:
+            rows += fetch(want_ms, first_ms)
+            _meta_set(path, {"checked_from": want_ms})
+        rows += fetch(int(old["time"].iloc[-1]) + 1, end_ms)
     new = pd.DataFrame(rows, columns=["time", "rate"])
     df = pd.concat([old, new]) if old is not None else new
     df = df.drop_duplicates("time").sort_values("time")

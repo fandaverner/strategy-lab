@@ -1,4 +1,4 @@
-# Strategy Lab – brány 1 a 2
+# Strategy Lab – 4 validační brány
 
 Vlastní deterministická laboratoř pro testování obchodních strategií. Model (Claude, AgentOS, …)
 plánuje a rozhoduje, **všechna čísla počítá tento kód**. Laboratoř nemá přístup k žádnému
@@ -15,10 +15,27 @@ burzovnímu účtu, jen stahuje veřejná data.
 | Barové permutace (mezery a vnitro-barové pohyby míchané zvlášť) | `lab/permutation.py` |
 | **Brána 1**: sweep mřížky, plató, „podezřele dokonalé“ | `lab/validation.py` |
 | **Brána 2**: permutační test s re-optimalizací, p < 1 % | `lab/validation.py` |
+| **Brána 3**: walk-forward, re-optimalizace každých 30 dní | `lab/validation.py` |
+| **Brána 4**: permutace chráněného období, 200× celý walk-forward | `lab/validation.py` |
 | Deník všech testů `results/log.jsonl` + HTML dashboard | `lab/runner.py`, `lab/report.py` |
 | MCP server (7 nástrojů) | `lab/mcp_server.py` |
 
-Brány 3 a 4 (walk-forward a walk-forward permutace) jsou další krok.
+## Protokol (kvůli tomu, aby se "neviděná" data neopotřebovala)
+
+```
+|<------- vývojové okno 4 roky ------->|<--- chráněné období 2 roky --->|
+  brána 1: sweep + plató                 brána 3: walk-forward
+  brána 2: 1000 permutací, p < 1 %       brána 4: 200 permutací, p < 1 % (2+ roky OOS)
+```
+- Brány 1–2 chráněné období nikdy nevidí.
+- Walk-forward: každých 30 dní se strategie znovu optimalizuje (střed plató) na posledních
+  4 letech a obchoduje dalších 30 dní. Projde, když PF ≥ 1.05 a výnos > 0.
+- Brána 4 zamíchá jen data po začátku chráněného období a celý walk-forward zopakuje 200×.
+  Limit p: 5 % při OOS < 2 roky, 1 % při 2+ letech.
+- Potřeba ~6.5 roku dat (stahuje se automaticky); má-li coin kratší historii, zkrátí se
+  vývojové okno (min. 2 roky).
+- Pozor: chráněné období se opotřebuje i tím, že na něm opakovaně zkoušíš nové nápady
+  a necháš si jen ty, které prošly. Deník `log.jsonl` ukazuje, kolik testů už proběhlo.
 
 ## Instalace (Windows)
 
@@ -41,7 +58,8 @@ python -m lab run    --symbols BTCUSDT ETHUSDT SOLUSDT --strategies ema_cross do
 ```
 Dashboard: `results\latest.html`, deník: `results\log.jsonl`.
 
-Rychlejší zkušební běh: `--perms 200`. Výchozí je 1000 permutací (na 4 jádrech zhruba minuta na strategii).
+Rychlejší zkušební běh: `--perms 200 --wf-perms 50` (pak ale brána 4 nemůže projít –
+nejnižší možné p je 1/51). Výchozí je 1000 + 200 permutací.
 
 ## Noční běh
 
@@ -51,7 +69,7 @@ Rychlejší zkušební běh: `--perms 200`. Výchozí je 1000 permutací (na 4 j
 ## Online: GitHub Actions + GitHub Pages
 
 Workflow `.github/workflows/nightly.yml` běží každý den ve 20:00 UTC (21:00 v zimě v Praze):
-stáhne nová data, projede brány 1–2, uloží data a deník zpět do repozitáře a zveřejní
+stáhne nová data, projede všechny 4 brány, uloží data a deník zpět do repozitáře a zveřejní
 dashboard na `https://<uživatel>.github.io/strategy-lab/` (archiv posledních 30 běhů).
 
 - Ruční spuštění: záložka **Actions → Noční běh laboratoře → Run workflow**.
@@ -126,5 +144,5 @@ Volitelně `precompute` + `fast_signals` pro rychlejší permutace.
 - Archiv data.binance.vision má funding jen po celých měsících – na GitHubu tak může chybět
   aktuální měsíc (náklad se nepočítá, signál bere poslední známou hodnotu).
 - Bez páky; výnosy se složeně reinvestují.
-- Všechna čísla jsou in-sample. Teprve brány 3–4 a paper trading řeknou víc.
+- I po všech 4 branách je dalším krokem paper trading (2 týdny+), ne skutečné peníze.
 - Není to finanční poradenství a backtest nezaručuje budoucí výsledky.

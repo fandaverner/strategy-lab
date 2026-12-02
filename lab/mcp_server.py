@@ -60,23 +60,29 @@ def backtest(strategy: str, params: dict, symbol: str = "BTCUSDT", interval: str
     return metrics(df["close"].to_numpy(), pos, _costs(fee, slippage), interval, funding_of(df))
 
 
+def _dev(symbol, interval, market, years, oos_years):
+    df = D.load(symbol, interval, market, years + oos_years)
+    full, oos_start, _ = runner.split(df, years, oos_years)
+    return full.iloc[:oos_start].reset_index(drop=True)
+
+
 @mcp.tool()
 def gate1_sweep(strategy: str, symbol: str = "BTCUSDT", interval: str = "4h",
-                market: str = "futures", years: float = 4.0) -> dict:
-    """Brána 1: sweep celé mřížky, kontrola plató a 'podezřelé dokonalosti'.
-    Vrací verdikt, důvod, zvolený střed plató a mřížku profit factorů."""
-    df = D.load(symbol, interval, market, years)
+                market: str = "futures", years: float = 4.0, oos_years: float = 2.0) -> dict:
+    """Brána 1 na vývojovém okně (`years` let před chráněným obdobím `oos_years`):
+    sweep celé mřížky, kontrola plató a 'podezřelé dokonalosti'."""
+    df = _dev(symbol, interval, market, years, oos_years)
     g = V.gate1(df, strategy, Costs(), interval)
     return {"passed": g.passed, "reason": g.reason, **g.details}
 
 
 @mcp.tool()
 def gate2_permutation(strategy: str, symbol: str = "BTCUSDT", interval: str = "4h",
-                      market: str = "futures", years: float = 4.0, n_perm: int = 1000,
-                      alpha: float = 0.01) -> dict:
-    """Brána 2: in-sample permutační test s re-optimalizací na každé permutaci.
+                      market: str = "futures", years: float = 4.0, oos_years: float = 2.0,
+                      n_perm: int = 1000, alpha: float = 0.01) -> dict:
+    """Brána 2 na vývojovém okně: permutační test s re-optimalizací na každé permutaci.
     Trvá desítky sekund až minuty."""
-    df = D.load(symbol, interval, market, years)
+    df = _dev(symbol, interval, market, years, oos_years)
     g = V.gate2(df, strategy, Costs(), n_perm=n_perm, alpha=alpha)
     d = dict(g.details)
     d.pop("perm_pf", None)
@@ -85,12 +91,15 @@ def gate2_permutation(strategy: str, symbol: str = "BTCUSDT", interval: str = "4
 
 @mcp.tool()
 def run_gates(symbols: list[str], strategies: list[str], interval: str = "4h",
-              market: str = "futures", years: float = 4.0, n_perm: int = 1000) -> dict:
-    """Celý běh: pro každou kombinaci symbol × strategie brány 1 a 2, zápis do
-    results/log.jsonl a HTML dashboard. Vrací cestu k dashboardu a souhrn."""
+              market: str = "futures", years: float = 4.0, oos_years: float = 2.0,
+              n_perm: int = 1000, wf_perms: int = 200) -> dict:
+    """Celý běh všech 4 bran pro každou kombinaci symbol × strategie: brány 1–2 na vývojovém
+    okně, 3–4 (walk-forward a jeho permutace) na chráněném období. Zápis do results/log.jsonl
+    a HTML dashboard. Vrací cestu k dashboardu a souhrn."""
     jobs = [{"symbol": s, "interval": interval, "market": market, "strategy": st}
             for s in symbols for st in strategies]
-    return runner.run_batch(jobs, years=years, n_perm=n_perm)
+    return runner.run_batch(jobs, years=years, n_perm=n_perm, oos_years=oos_years,
+                            wf_perms=wf_perms)
 
 
 @mcp.tool()

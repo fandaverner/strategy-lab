@@ -191,3 +191,94 @@ def gate2(df: pd.DataFrame, name: str, costs: Costs, n_perm: int = 1000,
     if not ok:
         msg += " Stejnou 'výhodu' najde i v šumu."
     return GateResult("gate2", ok, msg, res)
+
+
+# ------------------------------------------------------------------ Brána 3 – walk-forward
+@dataclass
+class WFRules:
+    step_days: float = 30.0       # re-optimalizace každých 30 dní
+    min_oos_pf: float = 1.05      # pořád stojí za obchodování?
+    alpha_short: float = 0.05     # brána 4, OOS < 2 roky
+    alpha_long: float = 0.01      # brána 4, OOS >= 2 roky
+    n_perm: int = 200
+
+
+def walk_forward(df: pd.DataFrame, name: str, costs: Costs, oos_start: int, train_bars: int,
+                 test_bars: int) -> dict:
+    """Pro každý krok: optimalizace (střed plató) na `train_bars` barech před krokem,
+    obchodování dalších `test_bars` barů se zvolenými parametry. Vrací OOS pozice a výsledky."""
+    st = S.get(name)
+    n = len(df)
+    pos_oos = np.zeros(n - oos_start)
+    steps = []
+    s = oos_start
+    while s < n:
+        e = min(s + test_bars, n)
+        train = df.iloc[s - train_bars:s].reset_index(drop=True)
+        pc = plateau_choice(name, sweep_pf(train, name, costs))
+        params = pc["chosen_params"]
+        window = df.iloc[s - train_bars:e].reset_index(drop=True)  # historie kvůli warmupu
+        pos = st["signals"](window, **params)
+        pos_oos[s - oos_start:e - oos_start] = pos[train_bars:]
+        steps.append({"from": str(df["time"].iloc[s])[:10], "params": params,
+                      "train_pf": pc["chosen_pf"]})
+        s = e
+    oos = df.iloc[oos_start:].reset_index(drop=True)
+    close = oos["close"].to_numpy()
+    fund = funding_of(oos)
+    r = bar_returns(close, pos_oos, costs, fund)
+    return {"pf": profit_factor(r), "positions": pos_oos, "steps": steps,
+            "metrics_close": close, "funding": fund}
+
+
+def _bpd(df: pd.DataFrame) -> float:
+    return pd.Timedelta(days=1) / (df["time"].iloc[1] - df["time"].iloc[0])
+
+
+def gate3(df: pd.DataFrame, name: str, costs: Costs, interval: str, oos_start: int,
+          train_bars: int, rules: WFRules = WFRules()) -> tuple[GateResult, dict]:
+    test_bars = max(1, int(round(rules.step_days * _bpd(df))))
+    wf = walk_forward(df, name, costs, oos_start, train_bars, test_bars)
+    met = metrics(wf["metrics_close"], wf["positions"], costs, interval, wf["funding"])
+    oos_days = (df["time"].iloc[-1] - df["time"].iloc[oos_start]).days
+    det = {"oos_pf": round(wf["pf"], 4), "oos_days": oos_days, "steps": wf["steps"],
+           "metrics": met, "oos_from": str(df["time"].iloc[oos_start])[:10]}
+    ok = wf["pf"] >= rules.min_oos_pf and met["total_return_pct"] > 0
+    msg = (f"Walk-forward za {oos_days} dní ({len(wf['steps'])} re-optimalizací): PF {wf['pf']:.3f}, "
+           f"výnos {met['total_return_pct']:.1f} %, DD {met['max_drawdown_pct']:.1f} %.")
+    msg += " Pořád stojí za obchodování." if ok else f" Pod hranicí (PF ≥ {rules.min_oos_pf} a kladný výnos)."
+    return GateResult("gate3", ok, msg, det), wf
+
+
+# ------------------------------------------------------------------ Brána 4 – WF permutace
+def _wf_perm_worker(args) -> float:
+    df, name, costs, seed, oos_start, train_bars, test_bars = args
+    pdf = permute_bars(df, np.random.default_rng(seed), start_index=oos_start)
+    return walk_forward(pdf, name, costs, oos_start, train_bars, test_bars)["pf"]
+
+
+def gate4(df: pd.DataFrame, name: str, costs: Costs, oos_start: int, train_bars: int,
+          real_pf: float, rules: WFRules = WFRules(), seed: int = 777,
+          workers: int | None = None) -> GateResult:
+    test_bars = max(1, int(round(rules.step_days * _bpd(df))))
+    oos_days = (df["time"].iloc[-1] - df["time"].iloc[oos_start]).days
+    alpha = rules.alpha_long if oos_days >= 730 else rules.alpha_short
+    seeds = np.random.SeedSequence(seed).generate_state(rules.n_perm)
+    jobs = [(df, name, costs, int(s), oos_start, train_bars, test_bars) for s in seeds]
+    workers = workers or max(1, (os.cpu_count() or 2) - 1)
+    if workers == 1:
+        perm = [_wf_perm_worker(j) for j in jobs]
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as ex:
+            perm = list(ex.map(_wf_perm_worker, jobs, chunksize=4))
+    perm = np.array(perm)
+    beats = int(np.sum(perm >= real_pf))
+    p = (beats + 1) / (rules.n_perm + 1)
+    ok = p < alpha
+    msg = (f"{beats} z {rules.n_perm} permutací chráněného období dalo stejný nebo lepší walk-forward "
+           f"→ p = {p:.3%} ({'<' if ok else '≥'} {alpha:.0%} pro {oos_days / 365.25:.1f} roku OOS).")
+    if not ok:
+        msg += " Výsledek walk-forwardu se nedá odlišit od štěstí."
+    return GateResult("gate4", ok, msg, {"real_best_pf": round(real_pf, 4), "n_perm": rules.n_perm,
+                                         "beats": beats, "p_value": round(p, 5), "alpha": alpha,
+                                         "perm_pf": [round(float(v), 4) for v in perm]})

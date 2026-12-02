@@ -70,7 +70,8 @@ def heatmap_svg(grid: dict, chosen: dict, best: dict) -> str:
     return "".join(out)
 
 
-def histogram_svg(perm: list[float], real: float) -> str:
+def histogram_svg(perm: list[float], real: float,
+                  xlabel: str = "nejlepší profit factor po optimalizaci") -> str:
     perm = np.array(perm)
     lo = min(perm.min(), real) * 0.98
     hi = max(perm.max(), real) * 1.02
@@ -106,9 +107,13 @@ def histogram_svg(perm: list[float], real: float) -> str:
     for v in np.linspace(lo, hi, 6):
         out.append(f'<text x="{sx(v):.1f}" y="{H-pad_b+14}" class="tick" text-anchor="middle">{v:.2f}</text>')
     out.append(f'<text x="{pad_l+pw/2:.0f}" y="{H-4}" class="axis" text-anchor="middle">'
-               f'nejlepší profit factor po optimalizaci</text>')
+               f'{_esc(xlabel)}</text>')
     out.append("</svg>")
     return "".join(out)
+
+
+def _fmt_x(x: float) -> str:
+    return f"{x:,.0f}".replace(",", " ") if x >= 10 else f"{x:.2g}"
 
 
 def equity_svg(times: list[str], equity: list[float]) -> str:
@@ -129,7 +134,7 @@ def equity_svg(times: list[str], equity: list[float]) -> str:
     for v in np.linspace(lo, hi, 4):
         out.append(f'<line x1="{pad_l}" x2="{W-10}" y1="{sy(v):.1f}" y2="{sy(v):.1f}" class="grid"/>')
         out.append(f'<text x="{pad_l-6}" y="{sy(v)+4:.1f}" class="tick" text-anchor="end">'
-                   f'{10**v:.2g}×</text>')
+                   f'{_fmt_x(10**v)}×</text>')
     out.append(f'<line x1="{pad_l}" x2="{W-10}" y1="{sy(0):.1f}" y2="{sy(0):.1f}" class="baseline"/>')
     out.append(f'<polyline points="{pts}" class="line"/>')
     for k, anc in ((0, "start"), (n // 2, "middle"), (n - 1, "end")):
@@ -215,17 +220,48 @@ def _gate_row(label: str, g: dict | None) -> str:
             f'<span class="tx">{_esc(g["reason"])}</span></div>')
 
 
+def _wf_section(r: dict, g3: dict | None, g4: dict | None) -> str:
+    if not g3:
+        return ""
+    d = g3["details"]
+    m = d["metrics"]
+    steps = d["steps"]
+    rows = "".join(
+        f"<tr><td>{_esc(st['from'])}</td><td>{_esc(', '.join(f'{k}={v}' for k, v in st['params'].items()))}"
+        f"</td><td class='n'>{st['train_pf']:.3f}</td></tr>" for st in steps[-8:])
+    hist = ""
+    if g4:
+        hist = (f"<div><h3>Brána 4 · permutace chráněného období</h3>"
+                f"{histogram_svg(g4['details']['perm_pf'], g4['details']['real_best_pf'], 'profit factor walk-forwardu')}"
+                f"<div class='legend'><span><span class='sw' style='background:var(--series-1)'></span>"
+                f"walk-forward na {g4['details']['n_perm']} zamíchaných verzích</span>"
+                f"<span>┆ skutečná data</span></div></div>")
+    else:
+        hist = (f"<div><h3>Brána 3 · posledních {min(8, len(steps))} re-optimalizací</h3>"
+                f"<table><tr><th>Od</th><th>Parametry</th><th>PF tréninku</th></tr>{rows}</table></div>")
+    fund = "–" if m.get("funding_pct_of_capital") is None else f"{m['funding_pct_of_capital']:.1f} %"
+    return f"""
+ <div class="grid2" style="margin-top:8px">
+  <div><h3>Brána 3 · walk-forward (mimo vzorek, od {_esc(d['oos_from'])})</h3>
+   {equity_svg(r['wf_time'], r['wf_equity'])}
+   <p class="edge" style="font-size:12px">PF {d['oos_pf']:.3f} · výnos {m['total_return_pct']:.1f} % ·
+   DD {m['max_drawdown_pct']:.1f} % · Sharpe {m['sharpe']:.2f} · {m['closed_trades']} obchodů · funding {fund}</p></div>
+  {hist}
+ </div>"""
+
+
 def render(run: dict) -> str:
     items = run["results"]
     survivors = [r for r in items if r["verdict"] == "pass"]
+    g2ok = [r for r in items if r.get("gate2") and r["gate2"]["passed"]]
     cards = []
     for r in items:
         g1, g2 = r.get("gate1"), r.get("gate2")
         d1 = g1["details"]
         m = d1["metrics"]
         ok = r["verdict"] == "pass"
-        verdict = ("Prošla branami 1–2 → další krok: walk-forward" if ok
-                   else "Vyřazena")
+        verdict = "Prošla všemi 4 branami → paper trading" if ok else "Vyřazena"
+        g3, g4 = r.get("gate3"), r.get("gate4")
         chosen_txt = ", ".join(f"{k}={v}" for k, v in d1["chosen_params"].items())
         best_txt = ", ".join(f"{k}={v}" for k, v in d1["best_params"].items())
         rows = "".join(f"<tr><td>{_esc(k)}</td><td class='n'>{_esc(v)}</td></tr>" for k, v in [
@@ -251,7 +287,9 @@ def render(run: dict) -> str:
 <section class="card">
  <div class="head"><h2>{_esc(r['strategy'])} · {_esc(r['symbol'])} {_esc(r['interval'])}</h2>
   <span class="verdict {'ok' if ok else 'no'}">{'✓' if ok else '✗'} {verdict}</span></div>
- <p class="edge"><b>Výhoda:</b> {_esc(r['edge'])}</p>
+ <p class="edge"><b>Výhoda:</b> {_esc(r['edge'])}<br>
+ <span style="font-size:12px">Vývojové okno (brány 1–2): {_esc(r.get('dev_window', '–'))} ·
+ chráněné období (brány 3–4): {_esc(r.get('oos_window', '–'))}</span></p>
  <div class="gates">{_gate_row('Brána 1 · in-sample', g1)}{_gate_row('Brána 2 · permutace', g2)}
  {_gate_row('Brána 3 · walk-forward', r.get('gate3'))}{_gate_row('Brána 4 · WF permutace', r.get('gate4'))}</div>
  <div class="grid2">
@@ -262,9 +300,10 @@ def render(run: dict) -> str:
    <span>○ zvolený střed plató ({_esc(chosen_txt)})</span><span>× nejlepší bod ({_esc(best_txt)})</span></div></div>
   {hist}
  </div>
+{_wf_section(r, g3, g4)}
  <div class="grid2" style="margin-top:8px">
-  <div><h3>Equity (střed plató, log škála, in-sample)</h3>{equity_svg(r['equity_time'], r['equity'])}</div>
-  <div><h3>Metriky (střed plató, in-sample)</h3><table>{rows}</table></div>
+  <div><h3>Equity (střed plató, log škála, vývojové okno)</h3>{equity_svg(r['equity_time'], r['equity'])}</div>
+  <div><h3>Metriky (střed plató, vývojové okno)</h3><table>{rows}</table></div>
  </div>
 </section>""")
 
@@ -285,10 +324,11 @@ def render(run: dict) -> str:
 {warn}
 <div class="summary">
  <div class="tile"><div class="v">{len(items)}</div><div class="k">testovaných nápadů</div></div>
- <div class="tile"><div class="v">{len(survivors)}</div><div class="k">prošlo branami 1–2</div></div>
- <div class="tile"><div class="v">{len(items)-len(survivors)}</div><div class="k">vyřazeno</div></div>
+ <div class="tile"><div class="v">{len(g2ok)}</div><div class="k">prošlo branami 1–2</div></div>
+ <div class="tile"><div class="v">{len(survivors)}</div><div class="k">prošlo všemi 4 branami</div></div>
 </div>
 {''.join(cards)}
 <p class="foot">Výnos měřen po barech: pozice × ln(close<sub>t+1</sub>/close<sub>t</sub>) − poplatky − funding, bez pákového efektu.
-p-hodnota = (1 + počet permutací ≥ skutečnost) / (1 + N). Backtest není záruka budoucích výsledků; nejde o finanční poradenství.</p>
+p-hodnota = (1 + počet permutací ≥ skutečnost) / (1 + N). Brány 1–2 vidí jen vývojové okno; chráněné období
+používá až walk-forward (re-optimalizace každých 30 dní na posledních 4 letech). Backtest není záruka budoucích výsledků; nejde o finanční poradenství.</p>
 </div></div><div id="tip"></div><script>{JS}</script></body></html>"""
