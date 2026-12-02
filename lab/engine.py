@@ -6,7 +6,8 @@ obchoduje až od close t – žádný pohled do budoucnosti.
 
 Náklady: každá změna pozice stojí |Δpozice| × (poplatek + slippage).
 Flip z +1 na -1 = 2 jednotky nákladů (zavřít + otevřít).
-Funding rate perpetuálů zatím NENÍ modelován.
+Funding: pokud df obsahuje sloupec funding_paid, odečte se pozice_t × funding_paid_t
+(long platí kladný funding, short ho dostává).
 """
 from __future__ import annotations
 
@@ -29,13 +30,21 @@ class Costs:
         return self.fee + self.slippage
 
 
-def bar_returns(close: np.ndarray, position: np.ndarray, costs: Costs) -> np.ndarray:
+def bar_returns(close: np.ndarray, position: np.ndarray, costs: Costs,
+                funding: np.ndarray | None = None) -> np.ndarray:
     """Čisté log-výnosy po barech (délka n; poslední bar = 0)."""
     logret = np.zeros_like(close, dtype=float)
     logret[:-1] = np.diff(np.log(close))
     gross = position * logret
     turnover = np.abs(np.diff(position, prepend=0.0))
-    return gross - turnover * costs.per_unit
+    r = gross - turnover * costs.per_unit
+    if funding is not None:
+        r = r - position * np.nan_to_num(funding)
+    return r
+
+
+def funding_of(df) -> np.ndarray | None:
+    return df["funding_paid"].to_numpy() if "funding_paid" in df.columns else None
 
 
 def profit_factor(r: np.ndarray) -> float:
@@ -58,8 +67,10 @@ def _trades(position: np.ndarray, r: np.ndarray) -> list[float]:
     return out
 
 
-def metrics(close: np.ndarray, position: np.ndarray, costs: Costs, interval: str = "4h") -> dict:
-    r = bar_returns(close, position, costs)
+def metrics(close: np.ndarray, position: np.ndarray, costs: Costs, interval: str = "4h",
+            funding: np.ndarray | None = None) -> dict:
+    r = bar_returns(close, position, costs, funding)
+    fund_paid = float(np.sum(position * np.nan_to_num(funding))) if funding is not None else None
     equity = np.exp(np.cumsum(r))
     peak = np.maximum.accumulate(np.r_[1.0, equity])[1:]
     dd = equity / peak - 1
@@ -76,10 +87,12 @@ def metrics(close: np.ndarray, position: np.ndarray, costs: Costs, interval: str
         "closed_trades": len(trades),
         "win_rate_pct": round(float(100 * np.mean([t > 0 for t in trades])), 1) if trades else 0.0,
         "fees_pct_of_capital": round(float(turnover.sum() * costs.per_unit * 100), 2),
+        "funding_pct_of_capital": None if fund_paid is None else round(fund_paid * 100, 2),
         "bars": int(len(close)),
         "costs": asdict(costs),
     }
 
 
-def equity_curve(close: np.ndarray, position: np.ndarray, costs: Costs) -> np.ndarray:
-    return np.exp(np.cumsum(bar_returns(close, position, costs)))
+def equity_curve(close: np.ndarray, position: np.ndarray, costs: Costs,
+                 funding: np.ndarray | None = None) -> np.ndarray:
+    return np.exp(np.cumsum(bar_returns(close, position, costs, funding)))

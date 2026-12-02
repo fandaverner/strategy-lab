@@ -10,7 +10,8 @@ burzovnímu účtu, jen stahuje veřejná data.
 |---|---|
 | Stažení a cache svíček z veřejného API Binance (futures/spot) | `lab/data.py` |
 | Engine: výnos po barech `pozice × ln(close[t+1]/close[t])`, poplatky + slippage | `lab/engine.py` |
-| Strategie: `ema_cross`, `donchian` (snadno přidáš další) | `lab/strategies.py` |
+| Strategie: `ema_cross`, `donchian`, `trend_vol`, `liq_reversion`, `funding_contrarian` | `lab/strategies.py` |
+| Funding rate perpetuálů: náklad u všech strategií + signál | `lab/data.py`, `lab/engine.py` |
 | Barové permutace (mezery a vnitro-barové pohyby míchané zvlášť) | `lab/permutation.py` |
 | **Brána 1**: sweep mřížky, plató, „podezřele dokonalé“ | `lab/validation.py` |
 | **Brána 2**: permutační test s re-optimalizací, p < 1 % | `lab/validation.py` |
@@ -109,9 +110,21 @@ Volitelně `precompute` + `fast_signals` pro rychlejší permutace.
 - nejlepší PF ≤ 3.0 (jinak podezření na únik dat)
 - okolí nejlepšího bodu drží ≥ 80 % jeho PF
 - ≥ 40 % mřížky ziskové
+- ≥ 30 uzavřených obchodů
+
+## Strategie
+| Název | Logika | Výhoda / kdo prodělává |
+|---|---|---|
+| `ema_cross` | rychlá EMA nad/pod pomalou | trend; protitrendoví obchodníci |
+| `donchian` | průraz N-barového max/min | stopy a likvidace zesilují průraz |
+| `trend_vol` | cena nad/pod EMA, jen v klidné volatilitě | v klidu trend táhne pomalý kapitál |
+| `liq_reversion` | po extrémním denním pohybu (z > k) obchod proti němu na `hold` barů | likvidovaní prodávají za každou cenu |
+| `funding_contrarian` | extrémní průměrný funding → obchod proti přeplněné straně | přepákovaná strana platí a bývá squeeznutá |
 
 ## Omezení
-- Funding rate perpetuálů není modelován; slippage je pevná sazba (2 bps), ne z order booku.
+- Slippage je pevná sazba (2 bps), ne z order booku.
+- Archiv data.binance.vision má funding jen po celých měsících – na GitHubu tak může chybět
+  aktuální měsíc (náklad se nepočítá, signál bere poslední známou hodnotu).
 - Bez páky; výnosy se složeně reinvestují.
 - Všechna čísla jsou in-sample. Teprve brány 3–4 a paper trading řeknou víc.
 - Není to finanční poradenství a backtest nezaručuje budoucí výsledky.

@@ -34,7 +34,7 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Data + brány 1–2
-        run: python -m lab nightly --symbols BTCUSDT ETHUSDT SOLUSDT --strategies ema_cross donchian --interval 4h
+        run: python -m lab nightly --symbols BTCUSDT ETHUSDT SOLUSDT --interval 4h
 
       - name: Sestavení webu
         run: python -m lab site

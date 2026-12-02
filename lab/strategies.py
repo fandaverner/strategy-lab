@@ -69,6 +69,114 @@ def donchian_fast(cache: dict, upper: int, lower: int) -> np.ndarray:
     return _donchian_from(cache["c"], cache["hi"][upper], cache["lo"][lower], max(upper, lower))
 
 
+
+# ---------------------------------------------------------------- Trend s filtrem volatility
+VOL_WINDOW = 30         # barů pro realizovanou volatilitu (~5 dní na 4h)
+VOL_RANK_WINDOW = 2190  # barů pro percentil (~1 rok na 4h)
+
+
+def _vol_rank(c: np.ndarray) -> np.ndarray:
+    lr = pd.Series(np.diff(np.log(c), prepend=np.nan))
+    vol = lr.rolling(VOL_WINDOW).std()
+    return vol.rolling(VOL_RANK_WINDOW, min_periods=500).rank(pct=True).to_numpy()
+
+
+def _trend_vol_from(c, e, rank, q, warmup):
+    pos = np.where(c > e, 1.0, -1.0)
+    pos = np.where(rank <= q, pos, 0.0)
+    pos[np.isnan(rank)] = 0.0
+    pos[:warmup] = 0.0
+    return pos
+
+
+def trend_vol_signals(df: pd.DataFrame, lookback: int, vol_q: float) -> np.ndarray:
+    """Long nad EMA(lookback), short pod ní – ale jen když je volatilita v klidném
+    pásmu (percentil za poslední rok <= vol_q). Jinak flat."""
+    c = df["close"].to_numpy()
+    return _trend_vol_from(c, ema(c, lookback), _vol_rank(c), vol_q, lookback)
+
+
+def trend_vol_precompute(df, grid):
+    c = df["close"].to_numpy()
+    return {"c": c, "rank": _vol_rank(c), "ema": {L: ema(c, L) for L in grid["lookback"]}}
+
+
+def trend_vol_fast(cache, lookback, vol_q):
+    return _trend_vol_from(cache["c"], cache["ema"][lookback], cache["rank"], vol_q, lookback)
+
+
+# ---------------------------------------------------------------- Návrat po likvidační kaskádě
+MOVE_BARS = 6       # pohyb za 6 barů (= 1 den na 4h)
+Z_WINDOW = 500      # normalizace pohybu směrodatnou odchylkou za ~3 měsíce
+
+
+def _move_z(c: np.ndarray) -> np.ndarray:
+    lc = pd.Series(np.log(c))
+    move = lc - lc.shift(MOVE_BARS)
+    return (move / move.rolling(Z_WINDOW, min_periods=200).std()).to_numpy()
+
+
+def _reversion_from(z, k, hold):
+    long_e = pd.Series((z < -k).astype(float))
+    short_e = pd.Series((z > k).astype(float))
+    lg = long_e.rolling(hold, min_periods=1).max().to_numpy()
+    sh = short_e.rolling(hold, min_periods=1).max().to_numpy()
+    return lg - sh  # při současném signálu oběma směry = 0
+
+
+def liq_reversion_signals(df: pd.DataFrame, k: float, hold: int) -> np.ndarray:
+    """Po extrémním denním propadu (z-skóre < -k) long na `hold` barů,
+    po extrémním vzestupu (z > k) short na `hold` barů."""
+    return _reversion_from(_move_z(df["close"].to_numpy()), k, hold)
+
+
+def liq_reversion_precompute(df, grid):
+    return {"z": _move_z(df["close"].to_numpy())}
+
+
+def liq_reversion_fast(cache, k, hold):
+    return _reversion_from(cache["z"], k, hold)
+
+
+# ---------------------------------------------------------------- Contrarian na funding
+FUND_Z_WINDOW = 1095  # ~6 měsíců na 4h
+
+
+def _need_funding(df):
+    if "funding_last" not in df.columns:
+        raise ValueError("Strategie funding_contrarian potřebuje funding data "
+                         "(market='futures' a stažené update_funding).")
+    return df["funding_last"].to_numpy()
+
+
+def _funding_z(f: np.ndarray, window: int) -> np.ndarray:
+    s = pd.Series(f).rolling(window, min_periods=1).mean()
+    mu = s.rolling(FUND_Z_WINDOW, min_periods=300).mean()
+    sd = s.rolling(FUND_Z_WINDOW, min_periods=300).std()
+    return ((s - mu) / sd).to_numpy()
+
+
+def _fund_from(z, k):
+    pos = np.where(z > k, -1.0, np.where(z < -k, 1.0, 0.0))
+    pos[np.isnan(z)] = 0.0
+    return pos
+
+
+def funding_contrarian_signals(df: pd.DataFrame, window: int, k: float) -> np.ndarray:
+    """Průměrný funding za `window` barů je extrémně vysoko (z > k) -> short,
+    extrémně nízko (z < -k) -> long, jinak flat."""
+    return _fund_from(_funding_z(_need_funding(df), window), k)
+
+
+def funding_contrarian_precompute(df, grid):
+    f = _need_funding(df)
+    return {L: _funding_z(f, L) for L in grid["window"]}
+
+
+def funding_contrarian_fast(cache, window, k):
+    return _fund_from(cache[window], k)
+
+
 STRATEGIES = {
     "ema_cross": {
         "signals": ema_cross_signals,
@@ -87,6 +195,36 @@ STRATEGIES = {
         "constraint": lambda p: True,
         "edge": "Průraz rozsahu: stop-lossy a likvidace nad/pod rozsahem zesilují pohyb; "
                 "prodělávají shortaři/longaři s příliš těsnými stopy.",
+    },
+    "trend_vol": {
+        "signals": trend_vol_signals,
+        "precompute": trend_vol_precompute,
+        "fast_signals": trend_vol_fast,
+        "grid": {"lookback": list(range(20, 220, 20)),
+                 "vol_q": [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]},
+        "constraint": lambda p: True,
+        "edge": "V klidném trhu trendy táhne pomalý kapitál, ve vysoké volatilitě je cena "
+                "jen přehazovaná likvidacemi; prodělávají ti, kdo v klidu sázejí na otočku.",
+    },
+    "liq_reversion": {
+        "signals": liq_reversion_signals,
+        "precompute": liq_reversion_precompute,
+        "fast_signals": liq_reversion_fast,
+        "grid": {"k": [1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0, 3.25, 3.5],
+                 "hold": [1, 2, 3, 4, 6, 8, 10, 12]},
+        "constraint": lambda p: True,
+        "edge": "Při kaskádě likvidací musí páková pozice prodat za jakoukoli cenu; kdo dodá "
+                "likviditu, dostane zaplaceno návratem ceny. Prodělávají likvidovaní.",
+    },
+    "funding_contrarian": {
+        "signals": funding_contrarian_signals,
+        "precompute": funding_contrarian_precompute,
+        "fast_signals": funding_contrarian_fast,
+        "grid": {"window": [3, 6, 9, 12, 18, 24, 36, 48, 72, 96],
+                 "k": [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 3.0]},
+        "constraint": lambda p: True,
+        "edge": "Extrémní funding znamená přeplněnou pákovou stranu, která platí a je náchylná "
+                "na squeeze; prodělávají přepákovaní, kteří se přidali na konci pohybu.",
     },
 }
 

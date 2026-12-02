@@ -12,7 +12,7 @@ import pandas as pd
 from . import data as D
 from . import strategies as S
 from . import validation as V
-from .engine import Costs, equity_curve
+from .engine import Costs, equity_curve, funding_of
 from .report import render
 
 RESULTS = Path(__file__).resolve().parent.parent / "results"
@@ -33,7 +33,7 @@ def evaluate(df: pd.DataFrame, strategy: str, symbol: str, interval: str, costs:
     else:
         res["verdict"] = "fail"
     pos = st["signals"](df, **g1.details["chosen_params"])
-    eq = equity_curve(df["close"].to_numpy(), pos, costs)
+    eq = equity_curve(df["close"].to_numpy(), pos, costs, funding_of(df))
     res["equity"] = [float(x) for x in eq]
     res["equity_time"] = [str(t) for t in df["time"]]
     return res
@@ -46,26 +46,32 @@ def run_batch(jobs: list[dict], years: float = 4.0, n_perm: int = 1000, costs: C
     costs = costs or Costs()
     RESULTS.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc).astimezone()
-    results = []
+    results, errors = [], []
     for j in jobs:
-        if synthetic_frames is not None:
-            df = synthetic_frames[j["symbol"]]
-        else:
-            df = D.load(j["symbol"], j["interval"], j.get("market", "futures"), years=years)
-        if progress:
-            progress(f"{j['strategy']} {j['symbol']} {j['interval']}: {len(df)} barů")
-        r = evaluate(df, j["strategy"], j["symbol"], j["interval"], costs, n_perm=n_perm,
-                     workers=workers)
+        try:
+            if synthetic_frames is not None:
+                df = synthetic_frames[j["symbol"]]
+            else:
+                df = D.load(j["symbol"], j["interval"], j.get("market", "futures"), years=years)
+            if progress:
+                progress(f"{j['strategy']} {j['symbol']} {j['interval']}: {len(df)} barů")
+            r = evaluate(df, j["strategy"], j["symbol"], j["interval"], costs, n_perm=n_perm,
+                         workers=workers)
+        except Exception as e:  # jedna chyba nesmí shodit celý noční běh
+            errors.append(f"{j['strategy']} {j['symbol']}: {e}")
+            if progress:
+                progress(f"CHYBA {errors[-1]}")
+            continue
         results.append(r)
         _log(r, now)
     run = {"date": now.strftime("%Y-%m-%d %H:%M"), "window": f"posledních {years:g} let (in-sample)",
            "costs": asdict(costs), "n_perm": n_perm, "synthetic": synthetic_frames is not None,
-           "results": results}
+           "results": results, "errors": errors}
     name = out_name or f"dashboard_{now.strftime('%Y%m%d_%H%M')}.html"
     path = RESULTS / name
     path.write_text(render(run), encoding="utf-8")
     (RESULTS / "latest.html").write_text(render(run), encoding="utf-8")
-    return {"dashboard": str(path), "summary": summarize(results)}
+    return {"dashboard": str(path), "summary": summarize(results), "errors": errors}
 
 
 def summarize(results: list[dict]) -> list[dict]:

@@ -33,7 +33,7 @@ def main(argv=None) -> int:
         p.add_argument("--interval", default="4h")
         p.add_argument("--market", default="futures", choices=["futures", "spot"])
         p.add_argument("--years", type=float, default=4.0)
-        p.add_argument("--strategies", nargs="+", default=["ema_cross", "donchian"])
+        p.add_argument("--strategies", nargs="+", default=["all"])
         p.add_argument("--perms", type=int, default=1000)
         p.add_argument("--workers", type=int, default=None)
         p.add_argument("--source", default="auto", choices=["auto", "api", "vision"])
@@ -46,7 +46,12 @@ def main(argv=None) -> int:
     if a.cmd in ("update", "nightly"):
         for s in a.symbols:
             print("stahuji", s, json.dumps(D.update_data(s, a.interval, a.market, years=a.years + 1, source=a.source)))
+            if a.market == "futures":
+                print("funding", s, json.dumps(D.update_funding(s, years=a.years + 1, source=a.source)))
     if a.cmd in ("run", "nightly"):
+        if a.strategies == ["all"]:
+            from .strategies import STRATEGIES
+            a.strategies = list(STRATEGIES)
         jobs = [{"symbol": s, "interval": a.interval, "market": a.market, "strategy": st}
                 for s in a.symbols for st in a.strategies]
         out = runner.run_batch(jobs, years=a.years, n_perm=a.perms, workers=a.workers, progress=_p)
@@ -60,7 +65,8 @@ def main(argv=None) -> int:
                   "NÁHODA-B": D.synthetic(seed=34, momentum=0.0),
                   "UMĚLÝ-TREND": D.synthetic(seed=11, momentum=0.02)}
         jobs = [{"symbol": s, "interval": "4h", "strategy": st}
-                for s in frames for st in ("ema_cross", "donchian")]
+                for s in frames for st in ("ema_cross", "donchian", "trend_vol", "liq_reversion",
+                                           "funding_contrarian")]
         out = runner.run_batch(jobs, n_perm=a.perms, synthetic_frames=frames,
                                out_name="demo.html", workers=a.workers, progress=_p)
         print(json.dumps(out["summary"], ensure_ascii=False, indent=1))

@@ -15,7 +15,7 @@ from . import data as D
 from . import runner
 from . import strategies as S
 from . import validation as V
-from .engine import Costs, metrics
+from .engine import Costs, metrics, funding_of
 
 mcp = _Server("strategy-lab")
 
@@ -44,6 +44,12 @@ def update_data(symbol: str = "BTCUSDT", interval: str = "4h", market: str = "fu
 
 
 @mcp.tool()
+def update_funding(symbol: str = "BTCUSDT", years: float = 5.0) -> dict:
+    """Stáhne historii funding rate pro perpetual (používá se jako náklad i jako signál)."""
+    return D.update_funding(symbol, years)
+
+
+@mcp.tool()
 def backtest(strategy: str, params: dict, symbol: str = "BTCUSDT", interval: str = "4h",
              market: str = "futures", years: float = 4.0, fee: float | None = None,
              slippage: float | None = None) -> dict:
@@ -51,7 +57,7 @@ def backtest(strategy: str, params: dict, symbol: str = "BTCUSDT", interval: str
     Poplatek a slippage jsou podíly za stranu (0.00045 = 0.045 %)."""
     df = D.load(symbol, interval, market, years)
     pos = S.get(strategy)["signals"](df, **params)
-    return metrics(df["close"].to_numpy(), pos, _costs(fee, slippage), interval)
+    return metrics(df["close"].to_numpy(), pos, _costs(fee, slippage), interval, funding_of(df))
 
 
 @mcp.tool()

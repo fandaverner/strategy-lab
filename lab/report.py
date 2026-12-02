@@ -236,6 +236,9 @@ def render(run: dict) -> str:
             ("Uzavřené obchody", m["closed_trades"]),
             ("Win rate", f"{m['win_rate_pct']:.1f} %"),
             ("Poplatky + slippage", f"{m['fees_pct_of_capital']:.1f} % kapitálu"),
+            ("Funding (+ zaplaceno / − přijato)",
+             "nemodelováno" if m.get("funding_pct_of_capital") is None
+             else f"{m['funding_pct_of_capital']:.1f} % kapitálu"),
         ])
         hist = ""
         if g2:
@@ -266,8 +269,11 @@ def render(run: dict) -> str:
 </section>""")
 
     warn = ""
+    if run.get("errors"):
+        warn += ('<div class="warn"><b>Některé testy neproběhly:</b><br>'
+                 + "<br>".join(_esc(e) for e in run["errors"]) + "</div>")
     if run.get("synthetic"):
-        warn = ('<div class="warn"><b>Ukázka na syntetických datech.</b> Toto není trh – řady jsou '
+        warn += ('<div class="warn"><b>Ukázka na syntetických datech.</b> Toto není trh – řady jsou '
                 'vygenerované, aby se ověřilo, že brány fungují: na čisté náhodě nemá nic projít, '
                 'na řadě s uměle vloženým trendem ano.</div>')
     return f"""<!DOCTYPE html><html lang="cs"><head><meta charset="utf-8">
@@ -283,6 +289,6 @@ def render(run: dict) -> str:
  <div class="tile"><div class="v">{len(items)-len(survivors)}</div><div class="k">vyřazeno</div></div>
 </div>
 {''.join(cards)}
-<p class="foot">Výnos měřen po barech: pozice × ln(close<sub>t+1</sub>/close<sub>t</sub>), bez pákového efektu, bez fundingu.
+<p class="foot">Výnos měřen po barech: pozice × ln(close<sub>t+1</sub>/close<sub>t</sub>) − poplatky − funding, bez pákového efektu.
 p-hodnota = (1 + počet permutací ≥ skutečnost) / (1 + N). Backtest není záruka budoucích výsledků; nejde o finanční poradenství.</p>
 </div></div><div id="tip"></div><script>{JS}</script></body></html>"""

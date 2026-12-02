@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 from . import strategies as S
-from .engine import Costs, bar_returns, profit_factor, metrics
+from .engine import Costs, bar_returns, profit_factor, metrics, funding_of
 from .permutation import permute_bars
 
 
@@ -28,6 +28,7 @@ class Gate1Rules:
     max_profit_factor: float = 3.00     # nad tím = podezřele dokonalé (únik dat / šum)
     min_plateau: float = 0.80           # medián sousedů / nejlepší PF
     min_share_profitable: float = 0.40  # podíl mřížky s PF > 1
+    min_trades: int = 30                # méně obchodů = statisticky bezcenné
 
 
 @dataclass
@@ -50,11 +51,12 @@ def sweep_pf(df: pd.DataFrame, name: str, costs: Costs) -> dict:
     st = S.get(name)
     keys, combos = _combos(name)
     close = df["close"].to_numpy()
+    fund = funding_of(df)
     cache = st["precompute"](df, st["grid"]) if st["precompute"] else None
     out = {}
     for p in combos:
         pos = st["fast_signals"](cache, **p) if cache is not None else st["signals"](df, **p)
-        out[tuple(p[k] for k in keys)] = profit_factor(bar_returns(close, pos, costs))
+        out[tuple(p[k] for k in keys)] = profit_factor(bar_returns(close, pos, costs, fund))
     return out
 
 
@@ -120,13 +122,16 @@ def gate1(df: pd.DataFrame, name: str, costs: Costs, interval: str,
     pc = plateau_choice(name, pf)
     st = S.get(name)
     pos = st["signals"](df, **pc["chosen_params"])
-    met = metrics(df["close"].to_numpy(), pos, costs, interval)
+    met = metrics(df["close"].to_numpy(), pos, costs, interval, funding_of(df))
     det = {**pc, "metrics": met}
+    if met["closed_trades"] < rules.min_trades:
+        return GateResult("gate1", False, f"Málo obchodů ({met['closed_trades']} < {rules.min_trades}) "
+                          f"– výsledek nemá statistickou váhu.", det)
     if pc["best_pf"] > rules.max_profit_factor:
         return GateResult("gate1", False, f"Podezřele dokonalé (PF {pc['best_pf']:.2f} > "
                           f"{rules.max_profit_factor}). Zkontroluj únik budoucích dat.", det)
     if pc["chosen_pf"] < rules.min_profit_factor:
-        return GateResult("gate1", False, f"Průměrné: PF ve středu plató {pc['chosen_pf']:.2f} < "
+        return GateResult("gate1", False, f"Průměrné: PF ve středu plató {pc['chosen_pf']:.3f} < "
                           f"{rules.min_profit_factor}.", det)
     if pc["plateau_ratio"] < rules.min_plateau:
         return GateResult("gate1", False, f"Ostrý vrchol, ne plató (okolí drží jen "
