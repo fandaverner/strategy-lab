@@ -1,0 +1,188 @@
+"""Brány 1 a 2.
+
+Brána 1 – In-sample excellence: sweep celé mřížky parametrů, kontrola
+          "vynikající, ale ne podezřele dokonalé" a kontrola plató.
+Brána 2 – In-sample permutační test: na každé z N zamíchaných řad se
+          strategie ZNOVU optimalizuje a porovná se nejlepší výsledek.
+          p = (1 + počet permutací ≥ skutečnost) / (1 + N)
+          (o něco konzervativnější než prosté počet/N).
+"""
+from __future__ import annotations
+
+import itertools
+import os
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass, field, asdict
+
+import numpy as np
+import pandas as pd
+
+from . import strategies as S
+from .engine import Costs, bar_returns, profit_factor, metrics
+from .permutation import permute_bars
+
+
+@dataclass
+class Gate1Rules:
+    min_profit_factor: float = 1.10     # pod tím = průměrné, nemá smysl pokračovat
+    max_profit_factor: float = 3.00     # nad tím = podezřele dokonalé (únik dat / šum)
+    min_plateau: float = 0.80           # medián sousedů / nejlepší PF
+    min_share_profitable: float = 0.40  # podíl mřížky s PF > 1
+
+
+@dataclass
+class GateResult:
+    name: str
+    passed: bool
+    reason: str
+    details: dict = field(default_factory=dict)
+
+
+def _combos(name: str) -> tuple[list[str], list[dict]]:
+    st = S.get(name)
+    keys = list(st["grid"])
+    combos = [dict(zip(keys, v)) for v in itertools.product(*st["grid"].values())]
+    return keys, [p for p in combos if st["constraint"](p)]
+
+
+def sweep_pf(df: pd.DataFrame, name: str, costs: Costs) -> dict:
+    """Vrátí {tuple(params): profit_factor} pro celou mřížku."""
+    st = S.get(name)
+    keys, combos = _combos(name)
+    close = df["close"].to_numpy()
+    cache = st["precompute"](df, st["grid"]) if st["precompute"] else None
+    out = {}
+    for p in combos:
+        pos = st["fast_signals"](cache, **p) if cache is not None else st["signals"](df, **p)
+        out[tuple(p[k] for k in keys)] = profit_factor(bar_returns(close, pos, costs))
+    return out
+
+
+def _grid_matrix(name: str, pf: dict) -> tuple[list, list, np.ndarray]:
+    st = S.get(name)
+    k1, k2 = list(st["grid"])
+    xs, ys = st["grid"][k1], st["grid"][k2]
+    m = np.full((len(ys), len(xs)), np.nan)
+    for (a, b), v in pf.items():
+        m[ys.index(b), xs.index(a)] = min(v, 10.0)
+    return xs, ys, m
+
+
+def plateau_choice(name: str, pf: dict) -> dict:
+    """Najde nejlepší bod, vyhlazený střed plató a stabilitu okolí."""
+    st = S.get(name)
+    k1, k2 = list(st["grid"])
+    xs, ys, m = _grid_matrix(name, pf)
+    best_key = max(pf, key=pf.get)
+    bi, bj = ys.index(best_key[1]), xs.index(best_key[0])
+
+    def neigh(i, j):
+        vals = []
+        for di in (-1, 0, 1):
+            for dj in (-1, 0, 1):
+                if (di or dj) and 0 <= i + di < m.shape[0] and 0 <= j + dj < m.shape[1]:
+                    v = m[i + di, j + dj]
+                    if not np.isnan(v):
+                        vals.append(v)
+        return vals
+
+    nb = neigh(bi, bj)
+    plateau = float(np.median(nb) / m[bi, bj]) if nb and m[bi, bj] > 0 else 0.0
+
+    # střed plató = maximum 3×3 průměru (robustní volba místo ostrého vrcholu)
+    smooth = np.full_like(m, np.nan)
+    for i in range(m.shape[0]):
+        for j in range(m.shape[1]):
+            if np.isnan(m[i, j]):
+                continue
+            w = [m[i, j]] + neigh(i, j)
+            smooth[i, j] = np.mean(w) if len(w) >= 4 else np.nan
+    if np.all(np.isnan(smooth)):
+        si, sj = bi, bj
+    else:
+        si, sj = np.unravel_index(np.nanargmax(smooth), smooth.shape)
+    vals = np.array(list(pf.values()))
+    return {
+        "best_params": {k1: best_key[0], k2: best_key[1]},
+        "best_pf": round(float(pf[best_key]), 4),
+        "chosen_params": {k1: xs[sj], k2: ys[si]},
+        "chosen_pf": round(float(m[si, sj]), 4),
+        "plateau_ratio": round(plateau, 3),
+        "share_profitable": round(float(np.mean(vals > 1.0)), 3),
+        "grid": {"x_name": k1, "y_name": k2, "x": xs, "y": ys,
+                 "pf": [[None if np.isnan(v) else round(float(v), 4) for v in row] for row in m]},
+    }
+
+
+def gate1(df: pd.DataFrame, name: str, costs: Costs, interval: str,
+          rules: Gate1Rules = Gate1Rules()) -> GateResult:
+    pf = sweep_pf(df, name, costs)
+    pc = plateau_choice(name, pf)
+    st = S.get(name)
+    pos = st["signals"](df, **pc["chosen_params"])
+    met = metrics(df["close"].to_numpy(), pos, costs, interval)
+    det = {**pc, "metrics": met}
+    if pc["best_pf"] > rules.max_profit_factor:
+        return GateResult("gate1", False, f"Podezřele dokonalé (PF {pc['best_pf']:.2f} > "
+                          f"{rules.max_profit_factor}). Zkontroluj únik budoucích dat.", det)
+    if pc["chosen_pf"] < rules.min_profit_factor:
+        return GateResult("gate1", False, f"Průměrné: PF ve středu plató {pc['chosen_pf']:.2f} < "
+                          f"{rules.min_profit_factor}.", det)
+    if pc["plateau_ratio"] < rules.min_plateau:
+        return GateResult("gate1", False, f"Ostrý vrchol, ne plató (okolí drží jen "
+                          f"{pc['plateau_ratio']:.0%} nejlepšího PF).", det)
+    if pc["share_profitable"] < rules.min_share_profitable:
+        return GateResult("gate1", False, f"Zisková je jen {pc['share_profitable']:.0%} mřížky.", det)
+    msg = (f"PF {pc['chosen_pf']:.2f} ve středu plató, okolí drží {pc['plateau_ratio']:.0%}, "
+           f"ziskových {pc['share_profitable']:.0%} nastavení.")
+    g = pc["grid"]
+    cp = pc["chosen_params"]
+    if cp[g["x_name"]] in (g["x"][0], g["x"][-1]) or cp[g["y_name"]] in (g["y"][0], g["y"][-1]):
+        msg += " Pozor: zvolený bod leží na okraji mřížky – zvaž rozšíření rozsahu."
+    return GateResult("gate1", True, msg, det)
+
+
+# ------------------------------------------------------------------ Brána 2
+def _perm_worker(args) -> float:
+    df, name, costs, seed, start_index = args
+    rng = np.random.default_rng(seed)
+    pdf = permute_bars(df, rng, start_index)
+    return max(sweep_pf(pdf, name, costs).values())
+
+
+def permutation_test(df: pd.DataFrame, name: str, costs: Costs, n_perm: int = 1000,
+                     seed: int = 12345, workers: int | None = None,
+                     real_best: float | None = None, progress=None) -> dict:
+    if real_best is None:
+        real_best = max(sweep_pf(df, name, costs).values())
+    workers = workers or max(1, (os.cpu_count() or 2) - 1)
+    seeds = np.random.SeedSequence(seed).generate_state(n_perm)
+    jobs = [(df, name, costs, int(s), 0) for s in seeds]
+    perm = []
+    if workers == 1:
+        for i, j in enumerate(jobs):
+            perm.append(_perm_worker(j))
+            if progress and i % 50 == 0:
+                progress(i, n_perm)
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as ex:
+            for i, v in enumerate(ex.map(_perm_worker, jobs, chunksize=8)):
+                perm.append(v)
+                if progress and i % 50 == 0:
+                    progress(i, n_perm)
+    perm = np.array(perm)
+    beats = int(np.sum(perm >= real_best))
+    return {"real_best_pf": round(float(real_best), 4), "n_perm": n_perm, "beats": beats,
+            "p_value": round((beats + 1) / (n_perm + 1), 5),
+            "perm_pf": [round(float(v), 4) for v in perm]}
+
+
+def gate2(df: pd.DataFrame, name: str, costs: Costs, n_perm: int = 1000,
+          alpha: float = 0.01, **kw) -> GateResult:
+    res = permutation_test(df, name, costs, n_perm=n_perm, **kw)
+    ok = res["p_value"] < alpha
+    msg = (f"{res['beats']} z {n_perm} náhodných řad dosáhlo stejného nebo lepšího PF "
+           f"→ p = {res['p_value']:.3%} ({'<' if ok else '≥'} {alpha:.0%}).")
+    if not ok:
+        msg += " Stejnou 'výhodu' najde i v šumu."
+    return GateResult("gate2", ok, msg, res)
