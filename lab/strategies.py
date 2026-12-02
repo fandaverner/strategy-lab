@@ -4,6 +4,8 @@ Každá strategie má:
   - signals(df, **params) -> pole pozic (+1 / -1 / 0), délka = počet barů
   - grid: mřížka parametrů pro sweep (právě 2 parametry -> heatmapa)
   - edge: jednou větou, v čem je výhoda a kdo na druhé straně prodělává
+  - active (volitelné, výchozí True): False = vyřazená, noční běh ji přeskočí
+  - added: datum přidání (kvůli deníku výzkumu)
 
 Rychlá cesta pro optimalizaci: `precompute(df)` + `fast_signals(cache, **params)`,
 aby se při 1000 permutacích nepočítalo totéž dokola.
@@ -179,6 +181,7 @@ def funding_contrarian_fast(cache, window, k):
 
 STRATEGIES = {
     "ema_cross": {
+        "added": "2026-12-02",
         "signals": ema_cross_signals,
         "precompute": ema_cross_precompute,
         "fast_signals": ema_cross_fast,
@@ -188,6 +191,7 @@ STRATEGIES = {
                 "kdo chytají vrcholy a dna proti trendu.",
     },
     "donchian": {
+        "added": "2026-12-02",
         "signals": donchian_signals,
         "precompute": donchian_precompute,
         "fast_signals": donchian_fast,
@@ -197,6 +201,7 @@ STRATEGIES = {
                 "prodělávají shortaři/longaři s příliš těsnými stopy.",
     },
     "trend_vol": {
+        "added": "2026-12-02",
         "signals": trend_vol_signals,
         "precompute": trend_vol_precompute,
         "fast_signals": trend_vol_fast,
@@ -207,6 +212,7 @@ STRATEGIES = {
                 "jen přehazovaná likvidacemi; prodělávají ti, kdo v klidu sázejí na otočku.",
     },
     "liq_reversion": {
+        "added": "2026-12-02",
         "signals": liq_reversion_signals,
         "precompute": liq_reversion_precompute,
         "fast_signals": liq_reversion_fast,
@@ -217,6 +223,7 @@ STRATEGIES = {
                 "likviditu, dostane zaplaceno návratem ceny. Prodělávají likvidovaní.",
     },
     "funding_contrarian": {
+        "added": "2026-12-02",
         "signals": funding_contrarian_signals,
         "precompute": funding_contrarian_precompute,
         "fast_signals": funding_contrarian_fast,
@@ -236,5 +243,6 @@ def get(name: str) -> dict:
 
 
 def describe() -> list[dict]:
-    return [{"name": k, "params": list(v["grid"]), "grid": v["grid"], "edge": v["edge"]}
+    return [{"name": k, "params": list(v["grid"]), "grid": v["grid"], "edge": v["edge"],
+             "active": v.get("active", True), "added": v.get("added")}
             for k, v in STRATEGIES.items()]

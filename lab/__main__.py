@@ -54,7 +54,7 @@ def main(argv=None) -> int:
     if a.cmd in ("run", "nightly"):
         if a.strategies == ["all"]:
             from .strategies import STRATEGIES
-            a.strategies = list(STRATEGIES)
+            a.strategies = [k for k, v in STRATEGIES.items() if v.get("active", True)]
         jobs = [{"symbol": s, "interval": a.interval, "market": a.market, "strategy": st}
                 for s in a.symbols for st in a.strategies]
         out = runner.run_batch(jobs, years=a.years, n_perm=a.perms, workers=a.workers, progress=_p,
