@@ -179,6 +179,83 @@ def funding_contrarian_fast(cache, window, k):
     return _fund_from(cache[window], k)
 
 
+# ---------------------------------------------------------------- Trend jen když není přeplněný
+UNCROWDED_FUND_WIN = 18  # průměr fundingu za 3 dny (18 barů na 4h)
+
+
+def _momentum_sign(c: np.ndarray, lookback: int) -> np.ndarray:
+    lc = pd.Series(np.log(c))
+    return np.sign((lc - lc.shift(lookback)).to_numpy())
+
+
+def _uncrowded_from(m, z, k, warmup):
+    pos = np.where((m > 0) & (z < k), 1.0, np.where((m < 0) & (z > -k), -1.0, 0.0))
+    pos[np.isnan(m) | np.isnan(z)] = 0.0
+    pos[:warmup] = 0.0
+    return pos
+
+
+def trend_uncrowded_signals(df: pd.DataFrame, lookback: int, k: float) -> np.ndarray:
+    """Momentum za `lookback` barů, ale long jen když z-skóre 3denního fundingu < k
+    (longy nejsou přeplněné) a short jen když z > -k. Jinak flat."""
+    c = df["close"].to_numpy()
+    z = _funding_z(_need_funding(df), UNCROWDED_FUND_WIN)
+    return _uncrowded_from(_momentum_sign(c, lookback), z, k, lookback)
+
+
+def trend_uncrowded_precompute(df, grid):
+    c = df["close"].to_numpy()
+    return {"z": _funding_z(_need_funding(df), UNCROWDED_FUND_WIN),
+            "m": {L: _momentum_sign(c, L) for L in grid["lookback"]}}
+
+
+def trend_uncrowded_fast(cache, lookback, k):
+    return _uncrowded_from(cache["m"][lookback], cache["z"], k, lookback)
+
+
+# ---------------------------------------------------------------- Pohlcený průraz (sweep + návrat)
+SWEEP_LOOKBACK = 30   # viditelné minimum/maximum za 5 dní
+VOLZ_WINDOW = 180     # normalizace objemu za ~30 dní
+
+
+def _sweep_features(df: pd.DataFrame) -> dict:
+    c = df["close"].to_numpy()
+    lo_prev = pd.Series(df["low"].to_numpy()).rolling(SWEEP_LOOKBACK).min().shift(1).to_numpy()
+    hi_prev = pd.Series(df["high"].to_numpy()).rolling(SWEEP_LOOKBACK).max().shift(1).to_numpy()
+    lv = pd.Series(np.log1p(df["volume"].to_numpy().astype(float)))
+    mu = lv.rolling(VOLZ_WINDOW, min_periods=VOLZ_WINDOW).mean()
+    sd = lv.rolling(VOLZ_WINDOW, min_periods=VOLZ_WINDOW).std()
+    vz = ((lv - mu) / sd.replace(0.0, np.nan)).to_numpy()
+    with np.errstate(invalid="ignore"):
+        bull = (df["low"].to_numpy() < lo_prev) & (c > lo_prev)   # pod minimum a zpět nad
+        bear = (df["high"].to_numpy() > hi_prev) & (c < hi_prev)  # nad maximum a zpět pod
+    return {"bull": bull, "bear": bear, "vz": vz}
+
+
+def _sweep_from(f, k, hold):
+    with np.errstate(invalid="ignore"):
+        loud = f["vz"] > k   # NaN -> False
+    long_e = pd.Series((f["bull"] & loud).astype(float))
+    short_e = pd.Series((f["bear"] & loud).astype(float))
+    lg = long_e.rolling(hold, min_periods=1).max().to_numpy()
+    sh = short_e.rolling(hold, min_periods=1).max().to_numpy()
+    return lg - sh
+
+
+def sweep_absorption_signals(df: pd.DataFrame, k: float, hold: int) -> np.ndarray:
+    """Bar prorazí 30barové minimum, ale zavře zpět nad ním při objemu se z-skóre > k
+    -> long na `hold` barů (zrcadlově short nad maximem)."""
+    return _sweep_from(_sweep_features(df), k, hold)
+
+
+def sweep_absorption_precompute(df, grid):
+    return _sweep_features(df)
+
+
+def sweep_absorption_fast(cache, k, hold):
+    return _sweep_from(cache, k, hold)
+
+
 STRATEGIES = {
     "ema_cross": {
         "added": "2026-12-02",
@@ -232,6 +309,29 @@ STRATEGIES = {
         "constraint": lambda p: True,
         "edge": "Extrémní funding znamená přeplněnou pákovou stranu, která platí a je náchylná "
                 "na squeeze; prodělávají přepákovaní, kteří se přidali na konci pohybu.",
+    },
+    "trend_uncrowded": {
+        "added": "2026-12-06",
+        "signals": trend_uncrowded_signals,
+        "precompute": trend_uncrowded_precompute,
+        "fast_signals": trend_uncrowded_fast,
+        "grid": {"lookback": [12, 18, 24, 36, 48, 72, 96, 120, 180, 240],
+                 "k": [0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0]},
+        "constraint": lambda p: True,
+        "edge": "Trend vydělává, dokud se do něj nenahrnula páka; když funding ukáže přeplněnou "
+                "stranu, vystoupíme – prodělávají pozdní přepákovaní následovníci, kteří platí "
+                "funding a končí v likvidaci.",
+    },
+    "sweep_absorption": {
+        "added": "2026-12-06",
+        "signals": sweep_absorption_signals,
+        "precompute": sweep_absorption_precompute,
+        "fast_signals": sweep_absorption_fast,
+        "grid": {"k": [0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5],
+                 "hold": [1, 2, 3, 4, 6, 8, 10, 12]},
+        "constraint": lambda p: True,
+        "edge": "Stopy a likvidace za viditelným minimem/maximem pohltí velký limitní hráč a cena "
+                "se vrátí do rozsahu; prodělávají vystopovaní a ti, kdo naskočili na falešný průraz.",
     },
 }
 
