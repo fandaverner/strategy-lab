@@ -70,3 +70,21 @@ počtu unikátních dvojic), než některá strategie bránou 2 projde.
 **Provozní poznámka:** `python -m lab demo` zapisuje syntetické výsledky do
 `results/log.jsonl` a `results/latest.html` – při ověřování jsem je musel vrátit.
 Stálo by za to, aby demo psalo do vlastního deníku.
+
+### 2026-12-06 – rozhodnutí: brána 2 zpřísněna na p < 0,5 %
+
+Fanda rozhodnutí nechal na research leadovi. Hranice brány 2 je od teď **p < 0,5 %**
+(`GATE2_ALPHA` ve `lab/validation.py`). Strategie tedy projde, jen když z 1000 permutací
+dosáhnou stejného nebo lepšího PF nejvýš 4 náhodné řady (dřív 9).
+- Proč ne Bonferroni: 1 % / 15 dvojic ≈ 0,07 % je pod rozlišením 1000 permutací (nejnižší
+  možné p je 1/1001 ≈ 0,1 %). Bonferroni by vyžadoval víc permutací a delší noční běh.
+- Proč teď: nic se hranici nepřiblížilo (nejlepší p v bráně 2 je zatím 48 %), takže změna
+  žádný výsledek nepřepisuje a není ušitá na míru konkrétní strategii.
+- Brána 4 zůstává na 1 % (při 200 permutacích je nejnižší možné p 0,5 %, přísnější hranice
+  by byla nesplnitelná). Hlavní ochranou proti opotřebení chráněného období zůstává to, že
+  se na něj dostane jen to, co projde bránou 2.
+- Zpětně: starší záznamy v `log.jsonl` mají p v textu porovnané s 1 %, na verdiktech to nic
+  nemění (žádný neprošel).
+
+Současně: `python -m lab demo` (syntetická data) teď zapisuje do `results/log_demo.jsonl`
+(není v gitu) a nepřepisuje `results/latest.html`.

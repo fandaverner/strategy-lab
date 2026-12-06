@@ -182,12 +182,17 @@ def permutation_test(df: pd.DataFrame, name: str, costs: Costs, n_perm: int = 10
             "perm_pf": [round(float(v), 4) for v in perm]}
 
 
+# Hranice brány 2. Zpřísněno 2026-12-06 z 1 % na 0,5 % kvůli počtu testů (viz docs/research.md).
+# S 1000 permutacemi projde jen p = (beats+1)/1001, tj. nejvýš 4 permutace lepší než skutečnost.
+GATE2_ALPHA = 0.005
+
+
 def gate2(df: pd.DataFrame, name: str, costs: Costs, n_perm: int = 1000,
-          alpha: float = 0.01, **kw) -> GateResult:
+          alpha: float = GATE2_ALPHA, **kw) -> GateResult:
     res = permutation_test(df, name, costs, n_perm=n_perm, **kw)
     ok = res["p_value"] < alpha
     msg = (f"{res['beats']} z {n_perm} náhodných řad dosáhlo stejného nebo lepšího PF "
-           f"→ p = {res['p_value']:.3%} ({'<' if ok else '≥'} {alpha:.0%}).")
+           f"→ p = {res['p_value']:.3%} ({'<' if ok else '≥'} {alpha:.1%}).")
     if not ok:
         msg += " Stejnou 'výhodu' najde i v šumu."
     return GateResult("gate2", ok, msg, res)

@@ -32,7 +32,7 @@ def split(df: pd.DataFrame, dev_years: float, oos_years: float) -> tuple[pd.Data
 
 
 def evaluate(df: pd.DataFrame, strategy: str, symbol: str, interval: str, costs: Costs,
-             n_perm: int = 1000, alpha: float = 0.01, workers: int | None = None,
+             n_perm: int = 1000, alpha: float = V.GATE2_ALPHA, workers: int | None = None,
              progress=None, dev_years: float = 4.0, oos_years: float = 2.0,
              wf_perms: int = 200) -> dict:
     st = S.get(strategy)
@@ -101,14 +101,16 @@ def run_batch(jobs: list[dict], years: float = 4.0, n_perm: int = 1000, costs: C
                 progress(f"CHYBA {errors[-1]}")
             continue
         results.append(r)
-        _log(r, now)
+        # syntetické běhy (demo) nesmí míchat čísla do skutečného deníku testů
+        _log(r, now, "log_demo.jsonl" if synthetic_frames is not None else "log.jsonl")
     run = {"date": now.strftime("%Y-%m-%d %H:%M"), "window": f"vývoj {years:g} roky + chráněné OOS {oos_years:g} roky",
            "costs": asdict(costs), "n_perm": n_perm, "synthetic": synthetic_frames is not None,
            "results": results, "errors": errors}
     name = out_name or f"dashboard_{now.strftime('%Y%m%d_%H%M')}.html"
     path = RESULTS / name
     path.write_text(render(run), encoding="utf-8")
-    (RESULTS / "latest.html").write_text(render(run), encoding="utf-8")
+    if synthetic_frames is None:
+        (RESULTS / "latest.html").write_text(render(run), encoding="utf-8")
     return {"dashboard": str(path), "summary": summarize(results), "errors": errors}
 
 
@@ -131,9 +133,9 @@ def summarize(results: list[dict]) -> list[dict]:
     return out
 
 
-def _log(r: dict, now: datetime) -> None:
+def _log(r: dict, now: datetime, fname: str = "log.jsonl") -> None:
     """Každý nápad, výsledek a důvod vyřazení do results/log.jsonl."""
     s = summarize([r])[0]
     s["time"] = now.isoformat(timespec="seconds")
-    with open(RESULTS / "log.jsonl", "a", encoding="utf-8") as f:
+    with open(RESULTS / fname, "a", encoding="utf-8") as f:
         f.write(json.dumps(s, ensure_ascii=False) + "\n")

@@ -2,3 +2,4 @@ site/
 __pycache__/
 *.pyc
 results/nightly.log
+results/log_demo.jsonl

@@ -14,7 +14,7 @@ burzovnímu účtu, jen stahuje veřejná data.
 | Funding rate perpetuálů: náklad u všech strategií + signál | `lab/data.py`, `lab/engine.py` |
 | Barové permutace (mezery a vnitro-barové pohyby míchané zvlášť) | `lab/permutation.py` |
 | **Brána 1**: sweep mřížky, plató, „podezřele dokonalé“ | `lab/validation.py` |
-| **Brána 2**: permutační test s re-optimalizací, p < 1 % | `lab/validation.py` |
+| **Brána 2**: permutační test s re-optimalizací, p < 0,5 % (do 6. 12. 2026 1 %) | `lab/validation.py` |
 | **Brána 3**: walk-forward, re-optimalizace každých 30 dní | `lab/validation.py` |
 | **Brána 4**: permutace chráněného období, 200× celý walk-forward | `lab/validation.py` |
 | Deník všech testů `results/log.jsonl` + HTML dashboard | `lab/runner.py`, `lab/report.py` |
@@ -25,7 +25,7 @@ burzovnímu účtu, jen stahuje veřejná data.
 ```
 |<------- vývojové okno 4 roky ------->|<--- chráněné období 2 roky --->|
   brána 1: sweep + plató                 brána 3: walk-forward
-  brána 2: 1000 permutací, p < 1 %       brána 4: 200 permutací, p < 1 % (2+ roky OOS)
+  brána 2: 1000 permutací, p < 0,5 %     brána 4: 200 permutací, p < 1 % (2+ roky OOS)
 ```
 - Brány 1–2 chráněné období nikdy nevidí.
 - Walk-forward: každých 30 dní se strategie znovu optimalizuje (střed plató) na posledních

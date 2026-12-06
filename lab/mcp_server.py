@@ -79,7 +79,7 @@ def gate1_sweep(strategy: str, symbol: str = "BTCUSDT", interval: str = "4h",
 @mcp.tool()
 def gate2_permutation(strategy: str, symbol: str = "BTCUSDT", interval: str = "4h",
                       market: str = "futures", years: float = 4.0, oos_years: float = 2.0,
-                      n_perm: int = 1000, alpha: float = 0.01) -> dict:
+                      n_perm: int = 1000, alpha: float = V.GATE2_ALPHA) -> dict:
     """Brána 2 na vývojovém okně: permutační test s re-optimalizací na každé permutaci.
     Trvá desítky sekund až minuty."""
     df = _dev(symbol, interval, market, years, oos_years)
