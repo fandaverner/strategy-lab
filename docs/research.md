@@ -88,3 +88,79 @@ dosáhnou stejného nebo lepšího PF nejvýš 4 náhodné řady (dřív 9).
 
 Současně: `python -m lab demo` (syntetická data) teď zapisuje do `results/log_demo.jsonl`
 (není v gitu) a nepřepisuje `results/latest.html`.
+
+## 2026-12-13 – týdenní revize (research lead)
+
+**Deník testů za týden (běhy 7.–13. 12., 7 nocí × 7 strategií × 3 symboly = 147 řádků):**
+nic neprošlo bránou 2, brány 3–4 tedy opět ani jednou neběžely.
+- `trend_vol` – jediný, kdo se přiblížil: BTC 10. 12. prošel bránou 1 (PF 1.10 ve středu
+  plató, lookback 200, vol_q 0.5) a v bráně 2 dostal **p = 7,1 %** (limit 0,5 %). Hned další
+  noci spadl zpět na 1.097 → 1.074 → 1.071, jak se vývojové okno posunulo o pár dní.
+  Takové kolísání ukazuje, že výsledek leží na hraně a není robustní. ETH 1.087–1.093,
+  SOL 1.058–1.065.
+- `trend_uncrowded` (nový minulý týden): BTC 1.084–1.094, ETH 1.046–1.057, SOL 1.049–1.060,
+  ani jednou přes 1.10. Funding filtr trend proti čistému `trend_vol` nezlepšil.
+- `sweep_absorption` (nový minulý týden): BTC 1.059 (33 obchodů), ETH 0.94–0.95,
+  SOL buď jen 8 % ziskové mřížky, nebo 1.05. Pohlcený průraz s objemem na 4h nefunguje.
+- `funding_contrarian`: BTC/ETH projdou bránou 1 skoro každou noc, ale p = 0.61–0.68
+  (za celou historii nejlépe 0.48). Plató vždy volí `window = 3`, tedy okraj mřížky.
+  SOL 7–8 obchodů.
+- `liq_reversion`: ETH 10.–12. 12. prošel bránou 1 (PF 1.17), p = 0.64–0.65. Jinak
+  BTC/SOL jen 26–36 % ziskové mřížky, ETH pod 30 obchodů.
+- `ema_cross` 1.05–1.08, `donchian` 1.04–1.07: beze změny, ani jednou přes bránu 1.
+
+**Vyřazeno (`"active": False`, kód zůstává):** `ema_cross`, `donchian` (11 nocí, brána 1
+nikdy), `liq_reversion`, `funding_contrarian` (11 nocí, bránou 1 prošly jen s p > 20 %),
+`trend_uncrowded`, `sweep_absorption` (7 nocí, brána 1 nikdy; `trend_uncrowded` byl na BTC
+blízko, 1.094, ale pravidlo je pravidlo a dodatečné ladění k by bylo hledání na míru).
+**Ponechán:** `trend_vol` – bránou 1 prošel s p = 7,1 % < 20 %, takže pravidlo vyřazení
+nesplňuje. Bránou 2 neprošel, nic víc to neznamená.
+
+**Poučení:** po 2 týdnech platí, že (a) trendová rodina na BTC/ETH/SOL 4h končí na PF
+~1.05–1.10, tedy v pásmu, kterého dosáhne i šum; (b) funding sám ani jako filtr nepřinesl
+nic odlišitelného od šumu; (c) jediný výsledek s p < 20 % je `trend_vol` s hypotézou
+„chování trhu závisí na režimu volatility“. Tento týden proto testuji druhou polovinu té
+hypotézy a jeden úplně jiný zdroj výhody (kalendář), který žádná dosavadní strategie nepoužívá.
+
+**Nové nápady (přidány 2026-12-13):**
+1. `vol_reversion` – doplněk `trend_vol`: jen když je realizovaná volatilita vysoko
+   (percentil za rok > `vol_q`), obchod proti odchylce od EMA(`lookback`): nad EMA short,
+   pod EMA long; v klidu flat. Mřížka lookback 6–72 × vol_q 0.5–0.95 (8 × 8).
+   *Proč:* `trend_vol` stojí na tvrzení, že ve vysoké volatilitě cenu jen přehazují likvidace.
+   Pokud je to pravda, mělo by se ve vysoké volatilitě dát vydělat na návratu – a to je
+   falzifikovatelný test téže hypotézy. Když neprojde ani tohle, je to další důvod věřit,
+   že p = 7 % u `trend_vol` byla náhoda. Liší se od `liq_reversion` tím, že nesází na
+   jednotlivou událost (z > k), ale na celý režim. *Protistrana:* likvidovaní a stopovaní,
+   kteří v panice prodávají / kupují za každou cenu, a ten, kdo jim likviditu dodá, dostane
+   zaplaceno.
+2. `weekend_reversal` – při close posledního nedělního baru (Po 00:00 UTC) změří víkendový
+   pohyb So 00:00 → Po 00:00 v násobcích obvyklé 2denní volatility (90 dní); je-li |z| > `k`,
+   obchoduje proti němu na `hold` barů. Mřížka k 0–1.4 × hold 1–18 barů (8 × 8).
+   *Proč:* o víkendu chybí institucionální likvidita (CME futures a ETF stojí), kniha je
+   tenká a pohyb dělá hlavně pákový retail; v pondělí se vrací velcí hráči a přestřelení
+   se mohou opravit. První strategie, která používá sloupec `time`. *Protistrana:* víkendoví
+   honiči pohybu, kteří kupují / prodávají v tenké knize. *Slabiny:* nanejvýš ~1 obchod
+   týdně (~200 za vývojové okno, při vyšším k desítky), takže statistická síla je malá.
+   *Metodická poznámka:* permutace míchají ceny, čas zůstává – brána 2 tedy testuje přesně
+   to, zda záleží na tom, že pohyb proběhl o víkendu.
+
+Ověření (jen syntetická data, na skutečných datech nespouštěno): shoda `signals` vs
+`fast_signals` na celé mřížce (2 seedy), pozice jen ±1/0, test pohledu do budoucnosti –
+zkrácení dat (i o jediný bar) ani náhodné přepsání budoucích barů nemění minulé pozice;
+vstupy `weekend_reversal` padají na bar 20:00 v neděli (close Po 00:00). `python -m lab demo
+--perms 50 --wf-perms 20` doběhl bez chyb; nové strategie prošly bránami i v samostatném
+syntetickém běhu bez chyb. Kalibrace na čistém šumu: obě nové strategie na jedné ze dvou
+náhodných řad prošly bránou 1 (PF 1.21–1.22) a zastavila je až brána 2 (p 0.18 a 0.45) –
+další připomínka, že brána 1 sama nic nedokazuje. Na základě syntetiky jsem jen zúžil
+mřížku k u `weekend_reversal` (původně do 2.0, při vysokém k padalo pod 30 obchodů).
+
+**Počet testů:** 213 řádků v `log.jsonl` (strategie × symbol × noc), 21 unikátních dvojic
+strategie × symbol, **9 různých strategií** v registru za celou dobu (7 testovaných + 2 nové).
+Aktivní od dnešní noci 3 strategie → 9 řádků za noc, celkem 27 dvojic.
+**Varování:** jsme dávno za hranicí ~100 testů. Brána 2 už je od 6. 12. na p < 0,5 %, ale při
+27 dvojicích čekáme i tak zhruba 27 × 0,005 ≈ 0,13 falešné výhry v bráně 2 na jedno „kolo“
+nezávislých nápadů – a opakované noční testy téhož nápadu dávají šanci navíc, protože
+stačí jedna šťastná noc (viz `trend_vol` 10. 12.). Doporučení pro Fandu: rozhodnout, zda
+strategie musí projít bránou 2 **ve dvou po sobě jdoucích nocích**, nebo zda se kandidát,
+který bránou 2 projde, přepočítá s 5000 permutacemi a hranicí podle počtu dvojic
+(Bonferroni 1 % / 27 ≈ 0,04 %).

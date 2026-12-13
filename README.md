@@ -138,6 +138,10 @@ Volitelně `precompute` + `fast_signals` pro rychlejší permutace.
 | `trend_vol` | cena nad/pod EMA, jen v klidné volatilitě | v klidu trend táhne pomalý kapitál |
 | `liq_reversion` | po extrémním denním pohybu (z > k) obchod proti němu na `hold` barů | likvidovaní prodávají za každou cenu |
 | `funding_contrarian` | extrémní průměrný funding → obchod proti přeplněné straně | přepákovaná strana platí a bývá squeeznutá |
+| `vol_reversion` | ve vysoké volatilitě obchod proti odchylce od EMA | likvidovaní přestřelují cenu |
+| `weekend_reversal` | v pondělí 00:00 UTC proti extrémnímu víkendovému pohybu | víkendoví honiči pohybu v tenké knize |
+
+Vyřazené strategie (`"active": False`) zůstávají v kódu, noční běh je přeskakuje – viz `docs/research.md`.
 
 ## Omezení
 - Slippage je pevná sazba (2 bps), ne z order booku.

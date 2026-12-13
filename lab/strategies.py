@@ -256,8 +256,78 @@ def sweep_absorption_fast(cache, k, hold):
     return _sweep_from(cache, k, hold)
 
 
+# ---------------------------------------------------------------- Návrat ve vysoké volatilitě
+def _vol_reversion_from(c, e, rank, q, warmup):
+    with np.errstate(invalid="ignore"):
+        pos = np.where(c > e, -1.0, np.where(c < e, 1.0, 0.0))
+        pos = np.where(rank > q, pos, 0.0)   # NaN -> False -> flat
+    pos[:warmup] = 0.0
+    return pos
+
+
+def vol_reversion_signals(df: pd.DataFrame, lookback: int, vol_q: float) -> np.ndarray:
+    """Doplněk trend_vol: jen když je volatilita vysoko (percentil za rok > vol_q),
+    obchod PROTI odchylce od EMA(lookback) – nad EMA short, pod EMA long. Jinak flat."""
+    c = df["close"].to_numpy()
+    return _vol_reversion_from(c, ema(c, lookback), _vol_rank(c), vol_q, lookback)
+
+
+def vol_reversion_precompute(df, grid):
+    c = df["close"].to_numpy()
+    return {"c": c, "rank": _vol_rank(c), "ema": {L: ema(c, L) for L in grid["lookback"]}}
+
+
+def vol_reversion_fast(cache, lookback, vol_q):
+    return _vol_reversion_from(cache["c"], cache["ema"][lookback], cache["rank"], vol_q, lookback)
+
+
+# ---------------------------------------------------------------- Pondělní oprava víkendového pohybu
+WEEKEND_HOURS = 48        # So 00:00 -> Po 00:00 UTC
+WEEKEND_Z_WINDOW = 540    # normalizace 2denních pohybů za ~90 dní (na 4h)
+
+
+def _weekend_features(df: pd.DataFrame) -> dict:
+    t = pd.to_datetime(df["time"], utc=True)
+    bar = (t.diff().median() if len(t) > 1 else pd.Timedelta(hours=4))
+    n = max(int(round(pd.Timedelta(hours=WEEKEND_HOURS) / bar)), 1)
+    close_time = t + bar                                  # bar t se zavírá v čase time_t + délka baru
+    monday_open = ((close_time.dt.dayofweek == 0) & (close_time.dt.hour == 0)
+                   & (close_time.dt.minute == 0)).to_numpy()
+    lc = pd.Series(np.log(df["close"].to_numpy()))
+    move = lc - lc.shift(n)                               # pohyb za posledních 48 h do close t
+    sd = move.rolling(WEEKEND_Z_WINDOW, min_periods=WEEKEND_Z_WINDOW // 2).std()
+    z = (move / sd.replace(0.0, np.nan)).to_numpy()
+    return {"z": np.where(monday_open, z, np.nan)}
+
+
+def _weekend_from(f, k, hold):
+    with np.errstate(invalid="ignore"):
+        long_e = pd.Series((f["z"] < -k).astype(float))   # víkendový propad -> long
+        short_e = pd.Series((f["z"] > k).astype(float))   # víkendový růst -> short
+    lg = long_e.rolling(hold, min_periods=1).max().to_numpy()
+    sh = short_e.rolling(hold, min_periods=1).max().to_numpy()
+    return lg - sh
+
+
+def weekend_reversal_signals(df: pd.DataFrame, k: float, hold: int) -> np.ndarray:
+    """Při close posledního nedělního baru (Po 00:00 UTC) změř víkendový pohyb
+    (So 00:00 -> Po 00:00) v násobcích obvyklé 2denní volatility. Je-li |z| > k,
+    obchoduj proti němu na `hold` barů."""
+    return _weekend_from(_weekend_features(df), k, hold)
+
+
+def weekend_reversal_precompute(df, grid):
+    return _weekend_features(df)
+
+
+def weekend_reversal_fast(cache, k, hold):
+    return _weekend_from(cache, k, hold)
+
+
 STRATEGIES = {
     "ema_cross": {
+        "active": False,  # vyřazeno 2026-12-13 (viz docs/research.md)
+        "retired": "2026-12-13",
         "added": "2026-12-02",
         "signals": ema_cross_signals,
         "precompute": ema_cross_precompute,
@@ -268,6 +338,8 @@ STRATEGIES = {
                 "kdo chytají vrcholy a dna proti trendu.",
     },
     "donchian": {
+        "active": False,  # vyřazeno 2026-12-13 (viz docs/research.md)
+        "retired": "2026-12-13",
         "added": "2026-12-02",
         "signals": donchian_signals,
         "precompute": donchian_precompute,
@@ -289,6 +361,8 @@ STRATEGIES = {
                 "jen přehazovaná likvidacemi; prodělávají ti, kdo v klidu sázejí na otočku.",
     },
     "liq_reversion": {
+        "active": False,  # vyřazeno 2026-12-13 (viz docs/research.md)
+        "retired": "2026-12-13",
         "added": "2026-12-02",
         "signals": liq_reversion_signals,
         "precompute": liq_reversion_precompute,
@@ -300,6 +374,8 @@ STRATEGIES = {
                 "likviditu, dostane zaplaceno návratem ceny. Prodělávají likvidovaní.",
     },
     "funding_contrarian": {
+        "active": False,  # vyřazeno 2026-12-13 (viz docs/research.md)
+        "retired": "2026-12-13",
         "added": "2026-12-02",
         "signals": funding_contrarian_signals,
         "precompute": funding_contrarian_precompute,
@@ -311,6 +387,8 @@ STRATEGIES = {
                 "na squeeze; prodělávají přepákovaní, kteří se přidali na konci pohybu.",
     },
     "trend_uncrowded": {
+        "active": False,  # vyřazeno 2026-12-13 (viz docs/research.md)
+        "retired": "2026-12-13",
         "added": "2026-12-06",
         "signals": trend_uncrowded_signals,
         "precompute": trend_uncrowded_precompute,
@@ -323,6 +401,8 @@ STRATEGIES = {
                 "funding a končí v likvidaci.",
     },
     "sweep_absorption": {
+        "active": False,  # vyřazeno 2026-12-13 (viz docs/research.md)
+        "retired": "2026-12-13",
         "added": "2026-12-06",
         "signals": sweep_absorption_signals,
         "precompute": sweep_absorption_precompute,
@@ -332,6 +412,29 @@ STRATEGIES = {
         "constraint": lambda p: True,
         "edge": "Stopy a likvidace za viditelným minimem/maximem pohltí velký limitní hráč a cena "
                 "se vrátí do rozsahu; prodělávají vystopovaní a ti, kdo naskočili na falešný průraz.",
+    },
+    "vol_reversion": {
+        "added": "2026-12-13",
+        "signals": vol_reversion_signals,
+        "precompute": vol_reversion_precompute,
+        "fast_signals": vol_reversion_fast,
+        "grid": {"lookback": [6, 9, 12, 18, 24, 36, 48, 72],
+                 "vol_q": [0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95]},
+        "constraint": lambda p: True,
+        "edge": "Ve vysoké volatilitě cenu přehazují nucené likvidace a stopy, které přestřelí; kdo "
+                "dodá protisměrnou likviditu, dostane zaplaceno – prodělávají likvidovaní a panikáři.",
+    },
+    "weekend_reversal": {
+        "added": "2026-12-13",
+        "signals": weekend_reversal_signals,
+        "precompute": weekend_reversal_precompute,
+        "fast_signals": weekend_reversal_fast,
+        "grid": {"k": [0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.4],
+                 "hold": [1, 2, 3, 4, 6, 9, 12, 18]},
+        "constraint": lambda p: True,
+        "edge": "Víkendový pohyb vzniká v tenké knize bez institucí (CME zavřené), tlačí ho páka "
+                "retailu; v pondělí se vrátí likvidita a přestřelení se opraví – prodělávají "
+                "víkendoví honiči pohybu.",
     },
 }
 
