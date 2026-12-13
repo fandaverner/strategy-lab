@@ -187,14 +187,35 @@ def permutation_test(df: pd.DataFrame, name: str, costs: Costs, n_perm: int = 10
 GATE2_ALPHA = 0.005
 
 
+# Potvrzení brány 2 (od 2026-12-13, viz docs/research.md): kdo projde 1000 permutacemi,
+# přepočítá se s 10 000 permutacemi (jiný seed) a musí mít p < 1 % / N, kde N je počet
+# unikátních dvojic strategie × symbol, které laboratoř kdy testovala (Bonferroni).
+GATE2_CONFIRM_PERMS = 10_000
+GATE2_CONFIRM_SEED = 67890
+GATE2_FAMILY_ALPHA = 0.01
+
+
 def gate2(df: pd.DataFrame, name: str, costs: Costs, n_perm: int = 1000,
-          alpha: float = GATE2_ALPHA, **kw) -> GateResult:
+          alpha: float = GATE2_ALPHA, n_tests: int | None = None,
+          confirm_perms: int = GATE2_CONFIRM_PERMS, **kw) -> GateResult:
+    """n_tests=None -> jen první krok (1000 permutací) bez potvrzení."""
     res = permutation_test(df, name, costs, n_perm=n_perm, **kw)
     ok = res["p_value"] < alpha
     msg = (f"{res['beats']} z {n_perm} náhodných řad dosáhlo stejného nebo lepšího PF "
            f"→ p = {res['p_value']:.3%} ({'<' if ok else '≥'} {alpha:.1%}).")
     if not ok:
         msg += " Stejnou 'výhodu' najde i v šumu."
+    elif n_tests is not None:
+        a2 = GATE2_FAMILY_ALPHA / max(int(n_tests), 1)
+        kw2 = {k: v for k, v in kw.items() if k != "seed"}
+        c = permutation_test(df, name, costs, n_perm=confirm_perms, seed=GATE2_CONFIRM_SEED, **kw2)
+        ok = c["p_value"] < a2
+        res["confirm"] = {"n_perm": confirm_perms, "beats": c["beats"], "p_value": c["p_value"],
+                          "alpha": a2, "n_tests": int(n_tests), "passed": ok}
+        msg += (f" Potvrzení: {c['beats']} z {confirm_perms} → p = {c['p_value']:.3%} "
+                f"({'<' if ok else '≥'} 1 % / {int(n_tests)} testů = {a2:.3%}).")
+        if not ok:
+            msg += " Po korekci na počet testů neprošla."
     return GateResult("gate2", ok, msg, res)
 
 

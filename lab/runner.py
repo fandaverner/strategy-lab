@@ -34,7 +34,7 @@ def split(df: pd.DataFrame, dev_years: float, oos_years: float) -> tuple[pd.Data
 def evaluate(df: pd.DataFrame, strategy: str, symbol: str, interval: str, costs: Costs,
              n_perm: int = 1000, alpha: float = V.GATE2_ALPHA, workers: int | None = None,
              progress=None, dev_years: float = 4.0, oos_years: float = 2.0,
-             wf_perms: int = 200) -> dict:
+             wf_perms: int = 200, n_tests: int | None = None) -> dict:
     st = S.get(strategy)
     full, oos_start, train_bars = split(df, dev_years, oos_years)
     dev = full.iloc[:oos_start].reset_index(drop=True)
@@ -44,7 +44,7 @@ def evaluate(df: pd.DataFrame, strategy: str, symbol: str, interval: str, costs:
            "gate1": asdict(g1), "gate2": None, "gate3": None, "gate4": None}
     if g1.passed:
         g2 = V.gate2(df, strategy, costs, n_perm=n_perm, alpha=alpha, workers=workers,
-                     real_best=g1.details["best_pf"], progress=progress)
+                     real_best=g1.details["best_pf"], progress=progress, n_tests=n_tests)
         res["gate2"] = asdict(g2)
         res["verdict"] = "fail"
         if g2.passed:
@@ -83,6 +83,8 @@ def run_batch(jobs: list[dict], years: float = 4.0, n_perm: int = 1000, costs: C
     RESULTS.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc).astimezone()
     results, errors = [], []
+    log_name = "log_demo.jsonl" if synthetic_frames is not None else "log.jsonl"
+    n_tests = n_tested_pairs(log_name, jobs)
     for j in jobs:
         try:
             if synthetic_frames is not None:
@@ -94,7 +96,7 @@ def run_batch(jobs: list[dict], years: float = 4.0, n_perm: int = 1000, costs: C
                 progress(f"{j['strategy']} {j['symbol']} {j['interval']}: {len(df)} barů")
             r = evaluate(df, j["strategy"], j["symbol"], j["interval"], costs, n_perm=n_perm,
                          workers=workers, progress=progress, dev_years=years,
-                         oos_years=oos_years, wf_perms=wf_perms)
+                         oos_years=oos_years, wf_perms=wf_perms, n_tests=n_tests)
         except Exception as e:  # jedna chyba nesmí shodit celý noční běh
             errors.append(f"{j['strategy']} {j['symbol']}: {e}")
             if progress:
@@ -102,7 +104,7 @@ def run_batch(jobs: list[dict], years: float = 4.0, n_perm: int = 1000, costs: C
             continue
         results.append(r)
         # syntetické běhy (demo) nesmí míchat čísla do skutečného deníku testů
-        _log(r, now, "log_demo.jsonl" if synthetic_frames is not None else "log.jsonl")
+        _log(r, now, log_name)
     run = {"date": now.strftime("%Y-%m-%d %H:%M"), "window": f"vývoj {years:g} roky + chráněné OOS {oos_years:g} roky",
            "costs": asdict(costs), "n_perm": n_perm, "synthetic": synthetic_frames is not None,
            "results": results, "errors": errors}
@@ -125,12 +127,28 @@ def summarize(results: list[dict]) -> list[dict]:
             "gate1": g1["reason"],
             "gate2": g2["reason"] if g2 else "neběželo",
             "p_value": g2["details"]["p_value"] if g2 else None,
+            "p_value_confirm": (g2["details"].get("confirm") or {}).get("p_value") if g2 else None,
             "gate3": r["gate3"]["reason"] if r.get("gate3") else "neběželo",
             "gate4": r["gate4"]["reason"] if r.get("gate4") else "neběželo",
             "wf_p_value": r["gate4"]["details"]["p_value"] if r.get("gate4") else None,
             "metrics": g1["details"]["metrics"],
         })
     return out
+
+
+def n_tested_pairs(fname: str = "log.jsonl", jobs: list[dict] | None = None) -> int:
+    """Počet unikátních dvojic strategie × symbol × interval v deníku + v aktuální dávce
+    (pro Bonferroniho korekci potvrzení brány 2)."""
+    pairs = set()
+    path = RESULTS / fname
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                d = json.loads(line)
+                pairs.add((d["strategy"], d["symbol"], d.get("interval")))
+    for j in jobs or []:
+        pairs.add((j["strategy"], j["symbol"], j.get("interval")))
+    return max(len(pairs), 1)
 
 
 def _log(r: dict, now: datetime, fname: str = "log.jsonl") -> None:

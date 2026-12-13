@@ -164,3 +164,28 @@ stačí jedna šťastná noc (viz `trend_vol` 10. 12.). Doporučení pro Fandu: 
 strategie musí projít bránou 2 **ve dvou po sobě jdoucích nocích**, nebo zda se kandidát,
 který bránou 2 projde, přepočítá s 5000 permutacemi a hranicí podle počtu dvojic
 (Bonferroni 1 % / 27 ≈ 0,04 %).
+
+### 2026-12-13 – rozhodnutí: potvrzení brány 2 s korekcí na počet testů
+
+Fanda rozhodnutí nechal na research leadovi. Od dnešní noci platí pro bránu 2 dva kroky:
+1. Beze změny: 1000 permutací, p < 0,5 %.
+2. **Nově, jen pro kandidáty z kroku 1:** přepočet s **10 000 permutacemi** (jiný seed) a hranice
+   **p < 1 % / N**, kde N je počet unikátních dvojic strategie × symbol, které laboratoř kdy
+   testovala, včetně aktuální dávky (Bonferroni). Dnes N = 27 → hranice ≈ 0,037 %, tedy nejvýš
+   2 z 10 000 zamíchaných řad smí dosáhnout stejného nebo lepšího PF. Teprve pak se otevře
+   chráněné období (brány 3–4).
+
+- Proč ne „dvě noci po sobě“: data dvou sousedních nocí se překrývají z ~99,9 %, takže by
+  druhá noc byla skoro stejný test. Proti mnoha testům by to nechránilo.
+- Proč počítat dvojice, ne řádky: opakované noční testy téhož nápadu nejsou nezávislé pokusy.
+  Šťastnou noc zachytí přepočet s novým seedem a 10× víc permutacemi. Volba stupně volnosti
+  (mřížka parametrů) se už teď započítává tím, že permutační test optimalizuje celou mřížku.
+- N roste s každým novým nápadem (dnes 27, ~6 za týden), hranice se tím postupně zpřísňuje.
+  To je záměr: každý další pokus snižuje důvěru v jednotlivou výhru. Při N > 50 bude
+  hranice pod 0,02 % a 10 000 permutací může začít být málo (nejnižší možné p je ≈ 0,01 %).
+- Proč teď: nikdo zatím bránou 2 neprošel (nejlépe p = 7,1 %), změna tedy žádný výsledek
+  nepřepisuje.
+- Implementace: `gate2(..., n_tests=...)` ve `lab/validation.py`, N počítá
+  `runner.n_tested_pairs()` z `results/log.jsonl`. Do deníku přibylo pole `p_value_confirm`.
+  Ověřeno na syntetickém umělém trendu: při N = 1 potvrzení projde, při N = 27 a pouhých
+  500 permutacích správně neprojde. Demo doběhlo.

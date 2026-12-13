@@ -83,7 +83,8 @@ def gate2_permutation(strategy: str, symbol: str = "BTCUSDT", interval: str = "4
     """Brána 2 na vývojovém okně: permutační test s re-optimalizací na každé permutaci.
     Trvá desítky sekund až minuty."""
     df = _dev(symbol, interval, market, years, oos_years)
-    g = V.gate2(df, strategy, Costs(), n_perm=n_perm, alpha=alpha)
+    g = V.gate2(df, strategy, Costs(), n_perm=n_perm, alpha=alpha,
+                n_tests=runner.n_tested_pairs("log.jsonl", [{"strategy": strategy, "symbol": symbol, "interval": interval}]))
     d = dict(g.details)
     d.pop("perm_pf", None)
     return {"passed": g.passed, "reason": g.reason, **d}
