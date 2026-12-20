@@ -189,3 +189,84 @@ Fanda rozhodnutí nechal na research leadovi. Od dnešní noci platí pro bránu
   `runner.n_tested_pairs()` z `results/log.jsonl`. Do deníku přibylo pole `p_value_confirm`.
   Ověřeno na syntetickém umělém trendu: při N = 1 potvrzení projde, při N = 27 a pouhých
   500 permutacích správně neprojde. Demo doběhlo.
+
+## 2026-12-20 – týdenní revize (research lead)
+
+**Deník testů za týden (7 nočních běhů zapsaných 14.–19. 12., 3 strategie × 3 symboly = 63 řádků):**
+nic neprošlo bránou 2, brány 3–4 opět ani jednou neběžely. Nejlepší p za celou historii
+zůstává 7,1 % (`trend_vol` BTC, 10. 12.).
+- `vol_reversion` (nový minulý týden) – jediný, kdo bránou 1 prošel, a to každou noc na dvou
+  symbolech:
+  - SOL: PF 1.13–1.23 ve středu plató, p = **7,7–10,1 %** (limit 0,5 %). Pozor: zvolený bod
+    leží na okraji mřížky (vol_q = 0.95), jen 40–54 obchodů, max. drawdown −52 % a přibližně
+    polovinu výnosu (31 % kapitálu ze 61 %) tvoří **přijatý funding** – strategie shortuje po
+    růstu, kdy je funding na SOL vysoký. Cenová část výhody je tedy menší, než ukazuje PF.
+  - BTC: PF 1.13–1.15, p = 22,8–26,1 %. ETH: PF 1.059 (brána 1 nikdy).
+  - Rozšiřovat mřížku za 0.95 kvůli okraji nebudu: bylo by to ladění podle výsledků na
+    vývojovém okně a brána 2 by pak měřila něco, co jsme si vybrali.
+- `trend_vol`: BTC 1.069–1.093, ETH 1.058–1.092, SOL 1.056–1.059 – ani jednou přes 1.10.
+  Od jediné průchozí noci (10. 12.) se k hranici nevrátil.
+- `weekend_reversal` (nový minulý týden): BTC 0.94–0.95, ETH 0.96–0.98, SOL 19 obchodů
+  (< 30). Plató vždy volí `k = 0` (obchod každé pondělí) a `hold = 18` (okraj mřížky) – tedy
+  žádný signál z velikosti víkendového pohybu, jen držení. Pondělní oprava se nepotvrdila.
+
+**Vyřazeno (`"active": False`, kód zůstává):** `weekend_reversal` (7 nocí, brána 1 nikdy).
+**Ponechány podle pravidla:** `vol_reversion` (brána 1 s p < 20 % na SOL) a `trend_vol`
+(brána 1 s p = 7,1 % 10. 12.). `trend_vol` je v registru už 18 nocí a poslední týden bránou 1
+neprošel ani jednou; pravidlo vyřazení se ho netýká jen kvůli jedné noci. Viz otázka pro Fandu.
+
+**Poučení:** (a) „režim volatility“ je zatím jediná hypotéza, která dvakrát dala p < 20 %
+(`trend_vol` 7 %, `vol_reversion` 8 %), ale ani jednou se nepřiblížila 0,5 % – a při 27 dvojicích by i čistý šum dal p ≤ 10 %
+zhruba u 2–3 z nich, kdyby všechny došly do brány 2. (b) Kalendář podle dne
+v týdnu nefunguje. (c) Pozor na podíl fundingu ve výsledku – zatím jsme ho brali jen jako
+náklad, u shortujících strategií na SOL je to významný příjem. Další varianty volatilitních
+strategií záměrně nepřidávám: hledání kolem slibného výsledku je přesně to, co z p = 8 %
+udělá falešnou výhru. Tento týden testuji dva nezávislé zdroje toku peněz, které laboratoř
+ještě nezkoušela.
+
+**Nové nápady (přidány 2026-12-20):**
+1. `month_turn` – long od `pre_days` dní před začátkem měsíce (UTC) na `hold_days` dní,
+   jinak flat. Mřížka pre 0–5 dní × hold 1–10 dní (8 × 8), ~1 obchod měsíčně (~48 za
+   vývojové okno). *Proč:* na akciích dobře zdokumentovaný efekt přelomu měsíce vzniká
+   z pravidelných, cenově necitlivých přítoků (výplaty, spořicí a DCA plány, měsíční
+   rebalancování fondů; u kryptoměn navíc přítoky do spotových ETF). Na rozdíl od
+   `weekend_reversal` nesází na opravu přestřelení, ale na předvídatelný tok kupců.
+   *Protistrana:* mechaničtí nákupčí, kteří platí cenový dopad, a ti, kdo jim prodají
+   těsně před ním. *Slabiny:* jen long, málo obchodů → velký rozptyl PF; na syntetickém
+   šumu prošla bránou 1 jedna ze dvou náhodných řad (PF 1.22) a zastavila ji až brána 2
+   (p ≈ 10 % při 50 permutacích). *Metodicky:* permutace míchají ceny, čas zůstává – brána 2
+   testuje přesně, zda záleží na tom, že pohyb přišel na přelomu měsíce; růstový drift
+   zachovávají, takže čistý long-only drift ji neprojde.
+2. `volume_attention` – denní objem (součet 6 barů) má z-skóre vůči 90 dnům > `k` → long
+   na `hold` barů bez ohledu na směr pohybu; jinak flat. Mřížka k 0.5–2.5 × hold 6–96 barů
+   (1–16 dní, 8 × 8). *Proč:* „high-volume return premium“ (Gervais, Kaniel, Mingelgrin
+   2001): neobvyklý objem zviditelní aktivum, v následujících dnech přivede nové kupce,
+   zatímco shortovat je pro retail drahé a nepohodlné. Objem zatím použila jen
+   `sweep_absorption`, a to jako potvrzení falešného průrazu, ne jako samostatný signál.
+   *Protistrana:* pozdní kupci tažení pozorností, kteří kupují až dny po šoku za vyšší cenu.
+   *Riziko:* v kryptu objem často vyskočí při výprodejích a likvidacích – pak může
+   převládnout pokračování poklesu; přesně to má brána 2 rozlišit. *Metodicky:* objem
+   v permutacích zůstává na místě, testuje se tedy vztah časování objemu a následných výnosů.
+
+Ověření (jen syntetická data, na skutečných datech nespouštěno): shoda `signals` vs
+`fast_signals` na celé mřížce (2 seedy, syntetika s náhodným objemem a objemovými šoky),
+pozice jen 0/+1, test pohledu do budoucnosti – zkrácení dat o 1, 7 a ~2000 barů i náhodné
+přepsání budoucích cen a objemů nemění minulé pozice. Vstupy `month_turn` sedí na kalendář
+(pre = 1 den → vstup při close 00:00 UTC posledního dne měsíce, 3 dny = 18 barů).
+`python -m lab demo --perms 50 --wf-perms 20` doběhl bez chyb; samostatný syntetický běh bran
+s novými strategiemi bez chyb. Mřížky jsem na syntetice neměnil.
+
+**Počet testů:** **276 řádků** v `log.jsonl` (strategie × symbol × noc), 27 unikátních dvojic,
+**9 různých strategií** v registru za celou dobu, s dnešními **11**. Aktivní od dnešní noci
+4 strategie (`trend_vol`, `vol_reversion`, `month_turn`, `volume_attention`) → 12 řádků za noc,
+celkem **33 dvojic**. Hranice potvrzení brány 2 tím klesne na 1 % / 33 ≈ 0,030 % (z 10 000
+permutací smí být lepší nejvýš 2).
+**Varování:** jsme na téměř trojnásobku hranice ~100 testů. Brána 2 je už zpřísněná (0,5 % +
+Bonferroni potvrzení), takže další zpřísnění p teď nedoporučuji; místo toho hlídat tempo:
+při ~6 nových dvojicích týdně překročí N hodnotu 50 kolem 10. ledna a 10 000 permutací
+pak bude na hraně rozlišení (hranice 0,02 % = nejvýš 1 lepší permutace).
+
+**Otázka pro Fandu:** má pravidlo vyřazení brát v úvahu jen posledních 7 nocí místo celé
+historie? Teď drží `trend_vol` v registru jediná noc s p = 7,1 % před 10 dny a každou noc
+přidává 3 řádky do deníku. Pravidlo „posledních 7 nocí“ by ho dnes vyřadilo a v registru
+by zůstávalo jen to, co se drží nad hranicí průběžně.

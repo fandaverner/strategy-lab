@@ -141,6 +141,8 @@ Volitelně `precompute` + `fast_signals` pro rychlejší permutace.
 | `funding_contrarian` | extrémní průměrný funding → obchod proti přeplněné straně | přepákovaná strana platí a bývá squeeznutá |
 | `vol_reversion` | ve vysoké volatilitě obchod proti odchylce od EMA | likvidovaní přestřelují cenu |
 | `weekend_reversal` | v pondělí 00:00 UTC proti extrémnímu víkendovému pohybu | víkendoví honiči pohybu v tenké knize |
+| `month_turn` | long kolem přelomu měsíce (`pre_days` před, `hold_days` celkem) | mechaničtí měsíční nákupčí (výplaty, DCA, rebalancování) platí cenový dopad |
+| `volume_attention` | po neobvyklém denním objemu (z > k) long na `hold` barů | pozdní kupci tažení pozorností |
 
 Vyřazené strategie (`"active": False`) zůstávají v kódu, noční běh je přeskakuje – viz `docs/research.md`.
 

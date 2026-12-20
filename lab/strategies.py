@@ -324,6 +324,81 @@ def weekend_reversal_fast(cache, k, hold):
     return _weekend_from(cache, k, hold)
 
 
+# ---------------------------------------------------------------- Přelom měsíce (pravidelné přítoky)
+def _bar_length(t: pd.Series) -> pd.Timedelta:
+    return t.diff().median() if len(t) > 1 else pd.Timedelta(hours=4)
+
+
+def _month_turn_features(df: pd.DataFrame) -> dict:
+    """Pro každý bar: kolik hodin od close baru do začátku příštího měsíce (until)
+    a kolik hodin uplynulo od začátku aktuálního měsíce (since). Jen z kalendáře."""
+    t = pd.to_datetime(df["time"], utc=True)
+    ct = t + _bar_length(t)                     # pozice z baru t se drží od close t
+    y, m = ct.dt.year.to_numpy(), ct.dt.month.to_numpy()
+    m_prev = pd.to_datetime(pd.DataFrame({"year": y, "month": m, "day": 1}), utc=True)
+    ny, nm = np.where(m == 12, y + 1, y), np.where(m == 12, 1, m + 1)
+    m_next = pd.to_datetime(pd.DataFrame({"year": ny, "month": nm, "day": 1}), utc=True)
+    hour = pd.Timedelta(hours=1)
+    since = ((ct.reset_index(drop=True) - m_prev) / hour).to_numpy(dtype=float)
+    until = ((m_next - ct.reset_index(drop=True)) / hour).to_numpy(dtype=float)
+    return {"since": since, "until": until}
+
+
+def _month_turn_from(f, pre_days, hold_days):
+    pre, hold = 24.0 * pre_days, 24.0 * hold_days
+    # okno [M - pre, M - pre + hold) kolem začátku měsíce M (předchozího i příštího)
+    rel_next = pre - f["until"]
+    rel_prev = pre + f["since"]
+    inside = ((rel_next >= 0) & (rel_next < hold)) | ((rel_prev >= 0) & (rel_prev < hold))
+    return np.where(inside, 1.0, 0.0)
+
+
+def month_turn_signals(df: pd.DataFrame, pre_days: float, hold_days: float) -> np.ndarray:
+    """Long od `pre_days` dní před začátkem měsíce (UTC) na `hold_days` dní, jinak flat."""
+    return _month_turn_from(_month_turn_features(df), pre_days, hold_days)
+
+
+def month_turn_precompute(df, grid):
+    return _month_turn_features(df)
+
+
+def month_turn_fast(cache, pre_days, hold_days):
+    return _month_turn_from(cache, pre_days, hold_days)
+
+
+# ---------------------------------------------------------------- Pozornost po objemovém šoku
+ATTN_DAY_BARS = 6        # objem sečtený za 1 den (6 barů na 4h)
+ATTN_Z_WINDOW = 540      # normalizace za ~90 dní
+
+
+def _attention_z(df: pd.DataFrame) -> np.ndarray:
+    v = pd.Series(df["volume"].to_numpy().astype(float))
+    lv = np.log1p(v.rolling(ATTN_DAY_BARS).sum())
+    mu = lv.rolling(ATTN_Z_WINDOW, min_periods=ATTN_Z_WINDOW).mean()
+    sd = lv.rolling(ATTN_Z_WINDOW, min_periods=ATTN_Z_WINDOW).std()
+    return ((lv - mu) / sd.replace(0.0, np.nan)).to_numpy()
+
+
+def _attention_from(z, k, hold):
+    with np.errstate(invalid="ignore"):
+        entry = pd.Series((z > k).astype(float))   # NaN -> False
+    return entry.rolling(hold, min_periods=1).max().to_numpy()
+
+
+def volume_attention_signals(df: pd.DataFrame, k: float, hold: int) -> np.ndarray:
+    """Denní objem (posledních 6 barů) má z-skóre vůči 90 dnům > k -> long na `hold` barů,
+    bez ohledu na směr pohybu (high-volume return premium). Jinak flat."""
+    return _attention_from(_attention_z(df), k, hold)
+
+
+def volume_attention_precompute(df, grid):
+    return {"z": _attention_z(df)}
+
+
+def volume_attention_fast(cache, k, hold):
+    return _attention_from(cache["z"], k, hold)
+
+
 STRATEGIES = {
     "ema_cross": {
         "active": False,  # vyřazeno 2026-12-13 (viz docs/research.md)
@@ -425,6 +500,8 @@ STRATEGIES = {
                 "dodá protisměrnou likviditu, dostane zaplaceno – prodělávají likvidovaní a panikáři.",
     },
     "weekend_reversal": {
+        "active": False,  # vyřazeno 2026-12-20 (viz docs/research.md)
+        "retired": "2026-12-20",
         "added": "2026-12-13",
         "signals": weekend_reversal_signals,
         "precompute": weekend_reversal_precompute,
@@ -435,6 +512,30 @@ STRATEGIES = {
         "edge": "Víkendový pohyb vzniká v tenké knize bez institucí (CME zavřené), tlačí ho páka "
                 "retailu; v pondělí se vrátí likvidita a přestřelení se opraví – prodělávají "
                 "víkendoví honiči pohybu.",
+    },
+    "month_turn": {
+        "added": "2026-12-20",
+        "signals": month_turn_signals,
+        "precompute": month_turn_precompute,
+        "fast_signals": month_turn_fast,
+        "grid": {"pre_days": [0, 0.5, 1, 1.5, 2, 3, 4, 5],
+                 "hold_days": [1, 2, 3, 4, 5, 6, 8, 10]},
+        "constraint": lambda p: True,
+        "edge": "Na přelomu měsíce přitékají cenově necitlivé pravidelné nákupy (výplaty, DCA plány, "
+                "měsíční rebalancování fondů a ETF) a předvídatelně tlačí cenu; prodělávají tito "
+                "mechaničtí nákupčí, kteří platí cenový dopad, a kdo jim prodá těsně před ním.",
+    },
+    "volume_attention": {
+        "added": "2026-12-20",
+        "signals": volume_attention_signals,
+        "precompute": volume_attention_precompute,
+        "fast_signals": volume_attention_fast,
+        "grid": {"k": [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5],
+                 "hold": [6, 12, 18, 24, 36, 48, 72, 96]},
+        "constraint": lambda p: True,
+        "edge": "Neobvyklý objem přitáhne pozornost a v dalších dnech přivede nové kupce, zatímco "
+                "shortovat je drahé (high-volume return premium); prodělávají pozdní kupci tažení "
+                "pozorností, kteří kupují až po šoku za vyšší cenu.",
     },
 }
 
