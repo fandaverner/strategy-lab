@@ -270,3 +270,92 @@ pak bude na hraně rozlišení (hranice 0,02 % = nejvýš 1 lepší permutace).
 historie? Teď drží `trend_vol` v registru jediná noc s p = 7,1 % před 10 dny a každou noc
 přidává 3 řádky do deníku. Pravidlo „posledních 7 nocí“ by ho dnes vyřadilo a v registru
 by zůstávalo jen to, co se drží nad hranicí průběžně.
+
+## 2026-12-27 – týdenní revize (research lead)
+
+**Deník testů za týden (7 nočních běhů 21.–27. 12., 4 strategie × 3 symboly = 84 řádků):**
+nic neprošlo bránou 2, brány 3–4 opět ani jednou neběžely. Nejlepší p za celou historii zůstává
+7,1 % (`trend_vol` BTC, 10. 12.); nejlepší p tohoto týdne 7,4 % (`vol_reversion` SOL, 26. 12.).
+Otázka z minulého týdne (pravidlo vyřazení jen za posledních 7 nocí) zůstala bez odpovědi,
+postupuji tedy podle dosavadního pravidla.
+- `month_turn` (nový minulý týden) – bránou 1 prošel **každou noc na všech třech symbolech**
+  (PF ve středu plató BTC 1.17, ETH 1.24, SOL 1.40; ziskových 78–97 % mřížky), ale permutace
+  p = 36,7–41,7 % (BTC), 27,4–29,1 % (ETH), 28,7–31,3 % (SOL). Zvolené body na okraji mřížky.
+  Výklad: long-only strategie na rostoucích coinech vydělává hlavně na driftu a ten permutace
+  zachovávají – zamíchaná řada „přelom měsíce“ vydělá skoro stejně. Učebnicový případ, kdy
+  brána 1 vypadá skvěle a nic to neznamená (předpověď z 20. 12. se potvrdila).
+- `volume_attention` (nový minulý týden): BTC PF 1.057 (brána 1 nikdy), ETH/SOL jen 18–19
+  obchodů (< 30) – plató volí nejvyšší k = 2.5 (okraj mřížky). Objemový šok sám long signál nedává.
+- `vol_reversion`: SOL bránou 1 každou noc (PF 1.13), p = **7,4–9,3 %**; BTC PF 1.13–1.15,
+  p = 20,6–23,8 %; ETH 1.059–1.100 (27. 12. těsně pod hranicí, 25.–26. 12. jen 27 % ziskové
+  mřížky). Na SOL dál platí: okraj mřížky (vol_q = 0.95), 51–53 obchodů, drawdown −52 %,
+  přijatý funding 30,6 % kapitálu. Stabilní, ale daleko od 0,5 %.
+- `trend_vol`: BTC 1.077–1.091, ETH 1.054–1.059, SOL 1.060–1.063 – bránou 1 neprošel už 17 nocí
+  po sobě (od 10. 12.).
+
+**Vyřazeno (`"active": False`, kód zůstává):** `month_turn` (7 nocí, bránou 1 jen s p > 20 % –
+nejnižší 27,4 %) a `volume_attention` (7 nocí, brána 1 nikdy).
+**Ponechány podle pravidla:** `vol_reversion` (p < 20 % na SOL) a `trend_vol` (jediná noc
+s p = 7,1 % 10. 12.). Dál navrhuji pro `trend_vol` pravidlo „posledních 7 nocí“ – viz otázka níže.
+
+**Poučení:** (a) Long-only nápady mají v bráně 1 velkou výhodu z driftu a brána 2 ji správně
+odečte; u dalších long-only nápadů počítat s tím, že brána 1 nic neříká. (b) Objem jako
+samostatný signál pro směr (long po šoku) nefunguje, zbývá otestovat opačné čtení objemu
+(objem jako znak nucené, neinformované poptávky → návrat). (c) Funding jako *úroveň*
+(contrarian, filtr) je šum; dosud jsme ale nikdy nezkoušeli *časování* kolem výplaty, což je
+mikrostrukturní mechanismus s jasným chováním protistrany.
+
+**Nové nápady (přidány 2026-12-27):**
+1. `funding_settlement` – při close baru, který končí výplatou fundingu (00/08/16 UTC), a při
+   extrémní sazbě (z-skóre `funding_last` vůči 6 měsícům > `k`) long na `hold` barů; při z < −k
+   short. Mřížka k 0.5–3.0 × hold 1–6 barů (8 × 6).
+   *Proč:* při vysokém kladném fundingu longové platí; část z nich (a krátkodobé pákové účty)
+   před výplatou zavírá, aby neplatila, a po ní se vrací. Arbitražéři basis naopak před výplatou
+   přidávají short perpetuálu, aby inkasovali. Obojí tlačí cenu perpetuálu dolů *před* výplatou
+   a uvolní ji *po* ní. Vstup přesně v čase výplaty tuto výplatu neplatí. *Protistrana:*
+   uhýbači fundingu, kteří kvůli jedné výplatě dvakrát platí spread a cenový dopad.
+   *Slabiny:* 4h bary jsou na takový efekt hrubé; při nízkém k se obchoduje až 3× denně a
+   poplatky (0,13 % za kolo) většinu mřížky utopí – projít může jen vzácný extrémní funding.
+   *Metodicky:* permutace míchají ceny, funding a čas zůstávají – brána 2 testuje přesně, zda
+   na časování vůči výplatě záleží. Na čistém šumu (syntetika) bránou 1 neprošla.
+   *Technická poznámka (pro Fandu):* ~47 % událostí fundingu v archivu má časovou značku
+   s ms posunem (např. 00:00:00.001). `attach_funding` je pak přiřadí baru *po* close 00:00, takže
+   engine nechá platit i pozici otevřenou přesně při výplatě. Strategie proto výplatu pozná
+   podle kalendáře (ne podle `funding_paid`) a backtest je vůči ní spíš konzervativní (platí
+   funding, kterému by ve skutečnosti uhnula). U ostatních strategií jde o posun fundingu o jeden
+   bar – zanedbatelné, ale stojí za opravu (zaokrouhlit časy událostí na sekundy). Engine jsem
+   neměnil, změnila by se čísla všech strategií.
+2. `volume_reversal` – denní objem (6 barů) má z-skóre vůči 90 dnům > `k` → obchod **proti**
+   dennímu pohybu na `hold` barů. Mřížka k 0.25–2.0 × hold 1–12 barů (8 × 8).
+   *Proč:* Campbell, Grossman a Wang (1993): pohyb s vysokým objemem bez nové informace je
+   poptávka po likviditě (likvidace, rebalancování, nucené prodeje), kterou tvůrci trhu
+   uspokojí jen se slevou, a cena se pak vrací. Navazuje na `volume_attention`: ta četla objem
+   jako pozornost (long bez ohledu na směr) a nefungovala; tohle je opačné, směrové čtení.
+   Od `liq_reversion` se liší spouštěčem – ten reagoval na velikost pohybu, tady rozhoduje
+   objem a stačí jakkoli velký pohyb. *Protistrana:* nucení prodávající/kupující, kteří platí
+   za okamžitou likviditu. *Riziko:* v kryptu bývá objem nejvyšší při kaskádách likvidací,
+   kdy může převládnout pokračování – pak brána 1 ukáže PF < 1 a je to také odpověď.
+   *Metodicky:* objem v permutacích zůstává na místě, testuje se vztah časování objemu a směru.
+
+Ověření (jen syntetická data, na skutečných datech nespouštěno): shoda `signals` vs
+`fast_signals` na celé mřížce (2 seedy, syntetika s náhodným objemem a objemovými šoky), pozice
+jen ±1/0, test pohledu do budoucnosti – zkrácení dat o 1, 7 a 2000 barů i přepsání budoucích
+cen, objemů a fundingu nemění minulé pozice. Vstupy `funding_settlement` padají jen na close
+00/08/16 UTC. `python -m lab demo --perms 50 --wf-perms 20` doběhl bez chyb; samostatný syntetický
+běh všech bran s novými strategiemi bez chyb (na šumu obě skončily v bráně 1). Ze skutečných dat
+jsem četl jen časové značky fundingu (kvůli kalendáři výplat), ne výsledky. Mřížky jsem neměnil.
+
+**Počet testů:** **360 řádků** v `log.jsonl` (strategie × symbol × noc), **33 unikátních dvojic**,
+**11 různých strategií** v registru za celou dobu, s dnešními **13**. Aktivní od dnešní noci
+4 strategie (`trend_vol`, `vol_reversion`, `funding_settlement`, `volume_reversal`) → 12 řádků
+za noc, celkem **39 dvojic**; hranice potvrzení brány 2 klesne na 1 % / 39 ≈ 0,026 % (z 10 000
+permutací smí být lepší nejvýš 2).
+**Varování:** jsme na 3,6násobku hranice ~100 testů (řádků) a na 39 nezávislých dvojicích.
+Brána 2 je už zpřísněná (0,5 % + Bonferroni potvrzení), další zpřísnění teď nedoporučuji.
+Při tempu ~6 dvojic týdně přejde N hodnotu 50 kolem 10. 1. 2027 – tehdy bude potřeba buď
+víc permutací v potvrzení (např. 20 000), nebo zpomalit přidávání nápadů. Proto tento týden
+jen 2 nové strategie místo 3.
+
+**Otázky pro Fandu:** (1) Platí návrh z 20. 12. – pravidlo vyřazení jen za posledních 7 nocí?
+Vyřadilo by `trend_vol` (17 nocí bez brány 1). (2) Opravit ms posun časů fundingu
+v `attach_funding`?

@@ -143,6 +143,8 @@ Volitelně `precompute` + `fast_signals` pro rychlejší permutace.
 | `weekend_reversal` | v pondělí 00:00 UTC proti extrémnímu víkendovému pohybu | víkendoví honiči pohybu v tenké knize |
 | `month_turn` | long kolem přelomu měsíce (`pre_days` před, `hold_days` celkem) | mechaničtí měsíční nákupčí (výplaty, DCA, rebalancování) platí cenový dopad |
 | `volume_attention` | po neobvyklém denním objemu (z > k) long na `hold` barů | pozdní kupci tažení pozorností |
+| `funding_settlement` | hned po výplatě fundingu (00/08/16 UTC) při extrémní sazbě (z > k) se stranou, která platí, na `hold` barů | uhýbači fundingu, kteří před výplatou zavřou a po ní se vrátí |
+| `volume_reversal` | po dni s neobvyklým objemem (z > k) proti dennímu pohybu na `hold` barů | nucení prodávající/kupující platí za likviditu |
 
 Vyřazené strategie (`"active": False`) zůstávají v kódu, noční běh je přeskakuje – viz `docs/research.md`.
 

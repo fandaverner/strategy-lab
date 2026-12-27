@@ -399,6 +399,83 @@ def volume_attention_fast(cache, k, hold):
     return _attention_from(cache["z"], k, hold)
 
 
+# ---------------------------------------------------------------- Návrat po výplatě fundingu
+SETTLE_Z_WINDOW = 1095   # normalizace funding sazby za ~6 měsíců (na 4h)
+SETTLE_EVERY_H = 8       # výplaty fundingu v 00, 08, 16 UTC
+
+
+def _settlement_features(df: pd.DataFrame) -> dict:
+    """settle[t]: close baru t padne na výplatu fundingu Binance USDT-M (00, 08, 16 UTC).
+    Podle kalendáře, ne podle funding_paid: časy událostí v archivu mají často ms posun
+    (00:00:00.001), takže funding_paid by výplatu přiřadil o bar později.
+    z[t]: z-skóre poslední známé sazby (funding_last) vůči ~6 měsícům."""
+    f = _need_funding(df)
+    t = pd.to_datetime(df["time"], utc=True)
+    ct = t + _bar_length(t)
+    settle = ((ct.dt.hour % SETTLE_EVERY_H == 0) & (ct.dt.minute == 0)).to_numpy()
+    s = pd.Series(f)
+    mu = s.rolling(SETTLE_Z_WINDOW, min_periods=300).mean()
+    sd = s.rolling(SETTLE_Z_WINDOW, min_periods=300).std()
+    z = ((s - mu) / sd.replace(0.0, np.nan)).to_numpy()
+    return {"settle": settle, "z": z}
+
+
+def _settlement_from(f, k, hold):
+    with np.errstate(invalid="ignore"):
+        long_e = pd.Series((f["settle"] & (f["z"] > k)).astype(float))    # přeplnění longové se vracejí
+        short_e = pd.Series((f["settle"] & (f["z"] < -k)).astype(float))  # přeplnění shortaři se vracejí
+    lg = long_e.rolling(hold, min_periods=1).max().to_numpy()
+    sh = short_e.rolling(hold, min_periods=1).max().to_numpy()
+    return lg - sh
+
+
+def funding_settlement_signals(df: pd.DataFrame, k: float, hold: int) -> np.ndarray:
+    """Hned po výplatě fundingu (close baru, ve kterém proběhla): je-li sazba extrémně kladná
+    (z > k), long na `hold` barů – placení longové, kteří před výplatou zavřeli, se vracejí;
+    při z < -k zrcadlově short. Jinak flat. Vstup přesně při výplatě = tuto výplatu neplatíme."""
+    return _settlement_from(_settlement_features(df), k, hold)
+
+
+def funding_settlement_precompute(df, grid):
+    return _settlement_features(df)
+
+
+def funding_settlement_fast(cache, k, hold):
+    return _settlement_from(cache, k, hold)
+
+
+# ---------------------------------------------------------------- Návrat po objemovém pohybu (CGW)
+def _volume_reversal_features(df: pd.DataFrame) -> dict:
+    lc = pd.Series(np.log(df["close"].to_numpy()))
+    move = (lc - lc.shift(ATTN_DAY_BARS)).to_numpy()     # denní pohyb do close t
+    return {"vz": _attention_z(df), "move": move}       # denní objem, z-skóre vůči 90 dnům
+
+
+def _volume_reversal_from(f, k, hold):
+    with np.errstate(invalid="ignore"):
+        loud = f["vz"] > k                               # NaN -> False
+        long_e = pd.Series((loud & (f["move"] < 0)).astype(float))
+        short_e = pd.Series((loud & (f["move"] > 0)).astype(float))
+    lg = long_e.rolling(hold, min_periods=1).max().to_numpy()
+    sh = short_e.rolling(hold, min_periods=1).max().to_numpy()
+    return lg - sh
+
+
+def volume_reversal_signals(df: pd.DataFrame, k: float, hold: int) -> np.ndarray:
+    """Denní objem (6 barů) má z-skóre vůči 90 dnům > k -> obchod PROTI dennímu pohybu
+    na `hold` barů (Campbell–Grossman–Wang: objemem nesený pohyb z neinformované poptávky
+    po likviditě se vrací). Jinak flat."""
+    return _volume_reversal_from(_volume_reversal_features(df), k, hold)
+
+
+def volume_reversal_precompute(df, grid):
+    return _volume_reversal_features(df)
+
+
+def volume_reversal_fast(cache, k, hold):
+    return _volume_reversal_from(cache, k, hold)
+
+
 STRATEGIES = {
     "ema_cross": {
         "active": False,  # vyřazeno 2026-12-13 (viz docs/research.md)
@@ -514,6 +591,8 @@ STRATEGIES = {
                 "víkendoví honiči pohybu.",
     },
     "month_turn": {
+        "active": False,  # vyřazeno 2026-12-27 (viz docs/research.md)
+        "retired": "2026-12-27",
         "added": "2026-12-20",
         "signals": month_turn_signals,
         "precompute": month_turn_precompute,
@@ -526,6 +605,8 @@ STRATEGIES = {
                 "mechaničtí nákupčí, kteří platí cenový dopad, a kdo jim prodá těsně před ním.",
     },
     "volume_attention": {
+        "active": False,  # vyřazeno 2026-12-27 (viz docs/research.md)
+        "retired": "2026-12-27",
         "added": "2026-12-20",
         "signals": volume_attention_signals,
         "precompute": volume_attention_precompute,
@@ -536,6 +617,30 @@ STRATEGIES = {
         "edge": "Neobvyklý objem přitáhne pozornost a v dalších dnech přivede nové kupce, zatímco "
                 "shortovat je drahé (high-volume return premium); prodělávají pozdní kupci tažení "
                 "pozorností, kteří kupují až po šoku za vyšší cenu.",
+    },
+    "funding_settlement": {
+        "added": "2026-12-27",
+        "signals": funding_settlement_signals,
+        "precompute": funding_settlement_precompute,
+        "fast_signals": funding_settlement_fast,
+        "grid": {"k": [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0],
+                 "hold": [1, 2, 3, 4, 5, 6]},
+        "constraint": lambda p: True,
+        "edge": "Při extrémním fundingu placená strana před výplatou zavírá (aby neplatila) a po ní "
+                "se vrací, takže cena kolem výplaty předvídatelně klesne a odrazí se; prodělávají tito "
+                "uhýbači fundingu, kteří dvakrát platí spread a cenový dopad.",
+    },
+    "volume_reversal": {
+        "added": "2026-12-27",
+        "signals": volume_reversal_signals,
+        "precompute": volume_reversal_precompute,
+        "fast_signals": volume_reversal_fast,
+        "grid": {"k": [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0],
+                 "hold": [1, 2, 3, 4, 6, 8, 10, 12]},
+        "constraint": lambda p: True,
+        "edge": "Pohyb s neobvyklým objemem bez nové informace je nucená poptávka po likviditě "
+                "(likvidace, rebalancování), za kterou se platí návratem ceny; prodělávají nucení "
+                "prodávající/kupující, vydělává ten, kdo jim likviditu dodá.",
     },
 }
 
